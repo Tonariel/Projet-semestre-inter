@@ -1,13 +1,22 @@
 import enum
-from sqlalchemy import create_engine, Column, Integer, String, ForeignKey, Enum
-
-# Importation des outils pour gérer les sessions et lier les classes Python aux tables SQL
+from datetime import datetime
+from pathlib import Path
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, ForeignKey, Enum
 from sqlalchemy.orm import sessionmaker, declarative_base, relationship
 
-engine = create_engine('sqlite:///maison_intelligente.db', echo=True)
+# Pointe toujours vers maison_intelligente.db à la racine du projet
+BASE_DIR = Path(__file__).resolve().parent.parent
+DB_PATH = BASE_DIR / "maison_intelligente.db"
 
-# Création de la classe de base dont toutes vos tables vont hériter
+# check_same_thread=False est obligatoire pour utiliser SQLite avec FastAPI
+engine = create_engine(
+    f"sqlite:///{DB_PATH}",
+    connect_args={"check_same_thread": False},
+    echo=False,
+)
+
 Base = declarative_base()
+
 
 class RoleUtilisateur(enum.Enum):
     PERSONNE_SURVEILLEE = "personne surveillée"
@@ -16,50 +25,100 @@ class RoleUtilisateur(enum.Enum):
 
 
 class Utilisateur(Base):
-    __tablename__ = 'utilisateurs'
-    
+    __tablename__ = "utilisateurs"
+
     id = Column(Integer, primary_key=True)
     nom = Column(String)
     prenom = Column(String)
-    role = Column(Enum(RoleUtilisateur), nullable=False, default=RoleUtilisateur.PERSONNE_SURVEILLEE)
+    role = Column(
+        Enum(RoleUtilisateur),
+        nullable=False,
+        default=RoleUtilisateur.PERSONNE_SURVEILLEE,
+    )
 
 
 class Administrateur(Base):
-    __tablename__ = 'administrateurs'
-    
-    id = Column(Integer, primary_key=True)
+    __tablename__ = "administrateurs"
 
-    
+    id = Column(Integer, primary_key=True)
     courriel = Column(String, unique=True, nullable=False)
-    
-    # Lien physique vers les informations communes (nom, prénom, rôle)
-    utilisateur_id = Column(Integer, ForeignKey('utilisateurs.id'))
+    utilisateur_id = Column(Integer, ForeignKey("utilisateurs.id"))
+    utilisateur = relationship("Utilisateur")
+
+
+class PersonneSurveillee(Base):
+    __tablename__ = "personnes_surveillees"
+
+    id = Column(Integer, primary_key=True)
+    utilisateur_id = Column(Integer, ForeignKey("utilisateurs.id"))
+    utilisateur = relationship("Utilisateur")
+    proches = relationship(
+        "Proche",
+        back_populates="personne_surveillee",
+        cascade="all, delete-orphan",
+    )
+    alertes = relationship("Alerte", back_populates="personne_surveillee")
 
 
 class Proche(Base):
-    __tablename__ = 'proches'
-    
+    __tablename__ = "proches"
+
     id = Column(Integer, primary_key=True)
-    utilisateur_id = Column(Integer, ForeignKey('utilisateurs.id'))  # ID de l'utilisateur associé
-    personne_surveillee_id = Column(Integer, ForeignKey('personnes_surveillees.id')) # ID de la personne surveillée associée
+    utilisateur_id = Column(Integer, ForeignKey("utilisateurs.id"))
+    personne_surveillee_id = Column(Integer, ForeignKey("personnes_surveillees.id"))
+
+    utilisateur = relationship("Utilisateur")
     personne_surveillee = relationship("PersonneSurveillee", back_populates="proches")
-    
-    
+
     courriel = Column(String, nullable=False)
     numero = Column(String)
-    type_notification = Column(String)
-    priorite = Column(Integer) # Indique l'ordre de contact (ex: 1 pour principal, 2 pour secondaire)
+    type_notification = Column(String, default="courriel")
+    priorite = Column(Integer, default=1)
 
-    
-    
-class PersonneSurveillee(Base):
-    __tablename__ = 'personnes_surveillees'
-    
+
+class Alerte(Base):
+    __tablename__ = "alertes"
+
     id = Column(Integer, primary_key=True)
-    utilisateur_id = Column(Integer, ForeignKey('utilisateurs.id'))  # ID de l'utilisateur associé
-    proches = relationship("Proche", back_populates="personne_surveillee")
+    personne_surveillee_id = Column(Integer, ForeignKey("personnes_surveillees.id"))
+    type_anomalie = Column(String, nullable=False)
+    severite = Column(String, default="moyen")  # faible, moyen, eleve
+    score_anomalie = Column(Float, default=0.0)
+    debut = Column(DateTime, default=datetime.now)
+    duree_estimee = Column(String, default="N/A")
+    statut = Column(String, default="active")  # active, acquittee, faux_positif
+    message = Column(String)
+    horodatage = Column(DateTime, default=datetime.now)
 
+    personne_surveillee = relationship("PersonneSurveillee", back_populates="alertes")
+    notifications = relationship("Notification", back_populates="alerte")
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True)
+    alerte_id = Column(Integer, ForeignKey("alertes.id"))
+    proche_id = Column(Integer, ForeignKey("proches.id"))
+    canal = Column(String, default="courriel")
+    destinataire = Column(String)
+    statut = Column(String, default="en_attente")  # en_attente, envoyee, echec
+    horodatage = Column(DateTime, default=datetime.now)
+
+    alerte = relationship("Alerte", back_populates="notifications")
+
+
+# Crée les tables manquantes sans écraser les données existantes
 Base.metadata.create_all(engine)
 
-SessionLocal = sessionmaker(bind=engine)
-session = SessionLocal()
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+session = SessionLocal()  # Conservé pour la compatibilité avec Sources/gestion/
+
+
+def get_db():
+    """Fournit une session SQL propre pour chaque requête FastAPI."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
