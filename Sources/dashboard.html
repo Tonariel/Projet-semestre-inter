@@ -1,0 +1,1667 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VigieHome — Supervision CASAS Aruba</title>
+
+  <!-- Police Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    @keyframes pulse-room {
+      0%, 100% { opacity: 0.95; }
+      50% { opacity: 0.45; }
+    }
+    .svg-room-alert {
+      animation: pulse-room 1.2s ease-in-out infinite;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased min-h-screen flex flex-col lg:flex-row selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- ==================== SIDEBAR NAVIGATION ==================== -->
+  <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-72 bg-slate-900 border-r border-slate-800 flex flex-col transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200 ease-in-out">
+    <!-- En-tête Logo -->
+    <div class="px-6 py-5 border-b border-slate-800 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-950/60">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight text-white leading-tight">VigieHome</h1>
+          <p class="text-xs text-slate-400">Supervision CASAS Aruba</p>
+        </div>
+      </div>
+      <button id="closeSidebarBtn" class="lg:hidden p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" aria-label="Fermer le menu">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <!-- Navigation 4 vues + Contrat API -->
+    <nav class="flex-1 px-4 py-5 space-y-1.5 overflow-y-auto">
+      <p class="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Supervision</p>
+
+      <button data-tab="realtime" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors bg-indigo-600/20 text-cyan-300 border border-indigo-500/30">
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+        <span>Supervision Temps Réel</span>
+      </button>
+
+      <button data-tab="history" class="nav-btn w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-medium transition-colors text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 border border-transparent">
+        <span class="flex items-center gap-3">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+          <span>Alertes & Notifications</span>
+        </span>
+        <span id="navAlertBadge" class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-800 text-slate-400">0</span>
+      </button>
+
+      <button data-tab="users" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 border border-transparent">
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span>Personnes & Proches</span>
+      </button>
+
+      <button data-tab="ia" class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 border border-transparent">
+        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        <span>Performances IA & Seuil</span>
+      </button>
+
+      <div class="pt-4 mt-4 border-t border-slate-800">
+        <button id="btnOpenApiContract" class="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-colors text-cyan-300 bg-slate-800/50 hover:bg-slate-800 border border-slate-700/80">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+          <span>Contrat API</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Pied de sidebar -->
+    <div class="p-4 border-t border-slate-800 text-[11px] text-slate-400 leading-relaxed">
+      <p class="font-semibold text-slate-300">Client REST Pur (Zéro Mock)</p>
+      <p class="mt-1">Toutes les données proviennent exclusivement des appels <code class="text-cyan-400">fetch()</code> vers votre API.</p>
+    </div>
+  </aside>
+
+  <!-- Overlay mobile -->
+  <div id="sidebarOverlay" class="fixed inset-0 bg-black/60 z-30 hidden lg:hidden"></div>
+
+  <!-- ==================== ZONE PRINCIPALE ==================== -->
+  <div class="flex-1 flex flex-col min-w-0">
+
+    <!-- Topbar de connexion API -->
+    <header class="sticky top-0 z-20 bg-slate-900/90 backdrop-blur border-b border-slate-800 px-4 sm:px-6 py-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <button id="openSidebarBtn" class="lg:hidden p-2 rounded-xl border border-slate-700 text-slate-300 hover:bg-slate-800" aria-label="Ouvrir le menu">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+
+          <!-- Champ URL API -->
+          <div class="flex items-center gap-2">
+            <label for="apiUrlInput" class="hidden sm:inline text-xs font-semibold text-slate-400">API :</label>
+            <input id="apiUrlInput" type="url" value="http://localhost:8000" placeholder="http://localhost:8000" class="w-48 sm:w-60 bg-slate-950 border border-slate-700 text-slate-100 text-xs font-mono rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500" />
+          </div>
+
+          <!-- Bouton Tester / Connecter (GET /health) -->
+          <button id="btnConnectApi" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            <span>Tester / Connecter</span>
+          </button>
+
+          <!-- Sélecteur de polling automatique -->
+          <div class="flex items-center gap-1.5">
+            <label for="pollingSelect" class="hidden md:inline text-xs font-medium text-slate-400">Polling :</label>
+            <select id="pollingSelect" class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-medium rounded-xl px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500">
+              <option value="0">Manuel</option>
+              <option value="1000">1 s</option>
+              <option value="2000">2 s</option>
+              <option value="5000">5 s</option>
+            </select>
+          </div>
+
+          <!-- Bouton Actualiser -->
+          <button id="btnRefreshAll" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            <span>Actualiser</span>
+          </button>
+        </div>
+
+        <!-- Badge statut en direct -->
+        <div id="apiConnectionBadge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+          <span id="apiConnectionDot" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+          <span id="apiConnectionText">Déconnecté</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Conteneur de toasts discrets -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 max-w-sm w-[calc(100%-2.5rem)] space-y-2.5 pointer-events-none"></div>
+
+    <!-- Contenu des 4 vues -->
+    <main class="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-6">
+
+      <!-- ================================================================== -->
+      <!-- VUE 1 : SUPERVISION TEMPS RÉEL                                     -->
+      <!-- ================================================================== -->
+      <section id="tab-realtime" class="tab-panel space-y-6">
+
+        <!-- Barre de contrôle simulation serveur -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 flex flex-wrap items-center justify-between gap-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnSimStart" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors">
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
+              <span>Lecture</span>
+            </button>
+
+            <button id="btnSimPause" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-semibold transition-colors">
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M5.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75A.75.75 0 007.25 3h-1.5zM12.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75a.75.75 0 00-.75-.75h-1.5z"/></svg>
+              <span>Pause</span>
+            </button>
+
+            <button id="btnSimReset" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition-colors">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              <span>Réinitialiser</span>
+            </button>
+
+            <!-- Sélecteur de vitesse -> POST /simulation/speed -->
+            <div class="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 ml-1">
+              <span class="text-xs font-medium text-slate-400 px-2">Vitesse :</span>
+              <button data-speed="1" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white">1x</button>
+              <button data-speed="5" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">5x</button>
+              <button data-speed="10" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">10x</button>
+              <button data-speed="60" class="speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white">60x</button>
+            </div>
+          </div>
+
+          <span id="simClockLabel" class="text-xs font-mono text-slate-400">Horloge simulation : —</span>
+        </div>
+
+        <!-- Panneau d'injection d'anomalies vers le serveur (POST /anomalies/inject) -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+          <div class="mb-3">
+            <h2 class="text-sm font-bold text-white">Injection d'anomalies vers le serveur</h2>
+            <p class="text-xs text-slate-400">Envoie <code class="text-cyan-400 bg-slate-950 px-1.5 py-0.5 rounded">POST /anomalies/inject</code> avec le scénario et les paramètres optionnels.</p>
+          </div>
+          <form id="injectAnomalyForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <div class="lg:col-span-5">
+              <label for="injectScenario" class="block text-xs font-semibold text-slate-400 mb-1">Scénario d'anomalie</label>
+              <select id="injectScenario" class="w-full bg-slate-950 border border-slate-700 text-slate-100 text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-cyan-500">
+                <option value="inactivite_prolongee">Inactivité prolongée</option>
+                <option value="sejour_inhabituel">Séjour inhabituel dans une pièce</option>
+                <option value="activite_nocturne">Activité nocturne</option>
+                <option value="sortie_inhabituelle">Sortie inhabituelle</option>
+                <option value="routine_repas_absente">Routine de repas absente</option>
+                <option value="activite_excessive">Activité excessive</option>
+              </select>
+            </div>
+            <div class="lg:col-span-2">
+              <label for="injectDuration" class="block text-xs font-semibold text-slate-400 mb-1">Durée (min, optionnel)</label>
+              <input id="injectDuration" type="number" min="1" placeholder="ex: 180" class="w-full bg-slate-950 border border-slate-700 text-slate-100 text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-cyan-500" />
+            </div>
+            <div class="lg:col-span-3">
+              <label for="injectRoom" class="block text-xs font-semibold text-slate-400 mb-1">Pièce (optionnel)</label>
+              <select id="injectRoom" class="w-full bg-slate-950 border border-slate-700 text-slate-100 text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-cyan-500">
+                <option value="">Automatique / Défaut</option>
+                <option value="Chambre 1">Chambre 1</option>
+                <option value="Chambre 2">Chambre 2</option>
+                <option value="Salle de bain 1">Salle de bain 1</option>
+                <option value="Salle de bain 2">Salle de bain 2</option>
+                <option value="Salon">Salon</option>
+                <option value="Cuisine">Cuisine</option>
+                <option value="Salle à manger">Salle à manger</option>
+                <option value="Bureau">Bureau</option>
+                <option value="Porte d'entrée">Porte d'entrée</option>
+              </select>
+            </div>
+            <div class="lg:col-span-2">
+              <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors">
+                <span>Injecter via API</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 4 Cartes KPI (initialement "—" ou "0") -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+            <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">État de la personne</span>
+            <p id="kpiStatusValue" class="text-xl font-bold text-slate-500 mt-2">—</p>
+            <p id="kpiStatusSub" class="text-xs text-slate-500 mt-1">En attente de connexion à l'API</p>
+          </div>
+
+          <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Score d'anomalie actuel</span>
+              <span class="text-xs text-slate-400">Seuil : <strong id="kpiThresholdValue" class="text-slate-200">—</strong></span>
+            </div>
+            <p id="kpiScoreValue" class="text-2xl font-bold text-slate-500 mt-2 font-mono">—</p>
+            <div class="w-full h-2 bg-slate-800 rounded-full mt-2 overflow-hidden relative">
+              <div id="kpiScoreBar" class="h-full bg-cyan-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+              <div id="kpiThresholdMarker" class="hidden absolute top-0 bottom-0 w-0.5 bg-rose-500" style="left: 0%"></div>
+            </div>
+          </div>
+
+          <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+            <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Pièce dominante / Dernière activité</span>
+            <p id="kpiRoomValue" class="text-xl font-bold text-slate-500 mt-2">—</p>
+            <p id="kpiRoomSub" class="text-xs text-slate-500 mt-1">En attente de connexion à l'API</p>
+          </div>
+
+          <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+            <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Alertes actives</span>
+            <p id="kpiActiveAlertsValue" class="text-2xl font-bold text-slate-200 mt-2 font-mono">0</p>
+            <p id="kpiActiveAlertsSub" class="text-xs text-slate-500 mt-1">Source : GET /alerts</p>
+          </div>
+        </div>
+
+        <!-- Plan SVG CASAS Aruba + Graphique Score Temps Réel -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+
+          <!-- Plan SVG (9 zones neutres par défaut) -->
+          <div class="xl:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-5 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h3 class="text-sm font-bold text-white">Plan CASAS Aruba</h3>
+                <p class="text-xs text-slate-400">Allumage piloté par <code class="text-cyan-400">GET /realtime/state</code></p>
+              </div>
+              <span id="floorplanActiveLabel" class="text-xs font-medium text-slate-500">Aucune pièce active</span>
+            </div>
+
+            <div class="flex-1 flex items-center justify-center bg-slate-950 rounded-xl border border-slate-800 p-3">
+              <svg id="arubaFloorplan" viewBox="0 0 600 380" class="w-full h-auto max-h-[360px]" xmlns="http://www.w3.org/2000/svg">
+                <!-- Enveloppe extérieure -->
+                <rect x="8" y="8" width="584" height="364" rx="12" fill="#0f172a" stroke="#334155" stroke-width="2" />
+
+                <!-- Chambre 1 -->
+                <g data-room="Chambre 1" class="svg-room">
+                  <rect x="16" y="16" width="155" height="145" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="26" y="38" font-size="11" font-weight="600" fill="#cbd5e1">Chambre 1</text>
+                </g>
+
+                <!-- Salle de bain 1 -->
+                <g data-room="Salle de bain 1" class="svg-room">
+                  <rect x="177" y="16" width="110" height="105" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="187" y="38" font-size="11" font-weight="600" fill="#cbd5e1">Salle de bain 1</text>
+                </g>
+
+                <!-- Salle de bain 2 -->
+                <g data-room="Salle de bain 2" class="svg-room">
+                  <rect x="293" y="16" width="110" height="105" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="303" y="38" font-size="11" font-weight="600" fill="#cbd5e1">Salle de bain 2</text>
+                </g>
+
+                <!-- Chambre 2 -->
+                <g data-room="Chambre 2" class="svg-room">
+                  <rect x="409" y="16" width="175" height="90" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="419" y="38" font-size="11" font-weight="600" fill="#cbd5e1">Chambre 2</text>
+                </g>
+
+                <!-- Bureau -->
+                <g data-room="Bureau" class="svg-room">
+                  <rect x="409" y="112" width="175" height="80" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="419" y="134" font-size="11" font-weight="600" fill="#cbd5e1">Bureau</text>
+                </g>
+
+                <!-- Salon -->
+                <g data-room="Salon" class="svg-room">
+                  <rect x="16" y="167" width="185" height="197" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="26" y="189" font-size="11" font-weight="600" fill="#cbd5e1">Salon</text>
+                </g>
+
+                <!-- Salle à manger -->
+                <g data-room="Salle à manger" class="svg-room">
+                  <rect x="207" y="127" width="196" height="135" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="217" y="149" font-size="11" font-weight="600" fill="#cbd5e1">Salle à manger</text>
+                </g>
+
+                <!-- Cuisine -->
+                <g data-room="Cuisine" class="svg-room">
+                  <rect x="409" y="198" width="175" height="166" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="419" y="220" font-size="11" font-weight="600" fill="#cbd5e1">Cuisine</text>
+                </g>
+
+                <!-- Porte d'entrée -->
+                <g data-room="Porte d'entrée" class="svg-room">
+                  <rect x="207" y="268" width="196" height="96" rx="6" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+                  <text x="217" y="290" font-size="11" font-weight="600" fill="#cbd5e1">Porte d'entrée</text>
+                  <rect x="275" y="354" width="60" height="10" rx="3" fill="#475569" />
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Graphique Score Temps Réel (vide par défaut) -->
+          <div class="xl:col-span-7 bg-slate-900 rounded-2xl border border-slate-800 p-5 flex flex-col">
+            <div class="mb-3">
+              <h3 class="text-sm font-bold text-white">Score d'anomalie en temps réel</h3>
+              <p class="text-xs text-slate-400">Courbe alimentée par <code class="text-cyan-400">GET /realtime/state</code> + ligne de seuil de décision.</p>
+            </div>
+            <div class="flex-1 min-h-[260px] relative">
+              <canvas id="realtimeScoreChart"></canvas>
+              <div id="realtimeChartEmpty" class="absolute inset-0 flex items-center justify-center bg-slate-900/85 rounded-xl text-xs text-slate-400">
+                En attente de connexion à l'API
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Flux brut des capteurs CASAS (GET /events) -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-bold text-white">Flux brut des capteurs CASAS</h3>
+              <p class="text-xs text-slate-400">Source : <code class="text-cyan-400">GET /events</code></p>
+            </div>
+          </div>
+          <div class="overflow-x-auto max-h-64 overflow-y-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950 sticky top-0 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-5 py-2.5">Timestamp</th>
+                  <th class="px-5 py-2.5">Capteur</th>
+                  <th class="px-5 py-2.5">Valeur</th>
+                  <th class="px-5 py-2.5">Pièce</th>
+                  <th class="px-5 py-2.5">Score</th>
+                </tr>
+              </thead>
+              <tbody id="eventsTableBody" class="divide-y divide-slate-800/80 text-xs font-mono">
+                <tr>
+                  <td colspan="5" class="px-5 py-8 text-center font-sans text-slate-500">En attente de connexion à l'API</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- VUE 2 : HISTORIQUE DES ALERTES & NOTIFICATIONS                     -->
+      <!-- ================================================================== -->
+      <section id="tab-history" class="tab-panel hidden space-y-6">
+
+        <!-- Tableau des alertes (GET /alerts) -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div class="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-base font-bold text-white">Historique des alertes</h2>
+              <p class="text-xs text-slate-400">Source : <code class="text-cyan-400">GET /alerts</code> • Actions : <code class="text-cyan-400">PATCH /alerts/{id}</code></p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="filterSeverity" class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-medium rounded-xl px-3 py-2">
+                <option value="all">Sévérité : Toutes</option>
+                <option value="Élevé">Élevé</option>
+                <option value="Moyen">Moyen</option>
+                <option value="Faible">Faible</option>
+              </select>
+              <select id="filterStatus" class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-medium rounded-xl px-3 py-2">
+                <option value="all">Statut : Toutes</option>
+                <option value="Active">Active</option>
+                <option value="Acquittée">Acquittée</option>
+                <option value="Faux positif">Faux positif</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-5 py-3">Horodatage</th>
+                  <th class="px-5 py-3">Personne concernée</th>
+                  <th class="px-5 py-3">Type d'anomalie</th>
+                  <th class="px-5 py-3">Début</th>
+                  <th class="px-5 py-3">Durée estimée</th>
+                  <th class="px-5 py-3">Sévérité</th>
+                  <th class="px-5 py-3">Statut</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="alertsTableBody" class="divide-y divide-slate-800/80 text-xs">
+                <tr>
+                  <td colspan="8" class="px-5 py-8 text-center text-slate-500">En attente de connexion à l'API</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Historique des notifications (GET /notifications) -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div class="p-5 border-b border-slate-800">
+            <h2 class="text-base font-bold text-white">Historique des notifications</h2>
+            <p class="text-xs text-slate-400">Source : <code class="text-cyan-400">GET /notifications</code></p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-5 py-3">Horodatage</th>
+                  <th class="px-5 py-3">Proche aidant</th>
+                  <th class="px-5 py-3">Canal</th>
+                  <th class="px-5 py-3">Statut</th>
+                  <th class="px-5 py-3">Message</th>
+                </tr>
+              </thead>
+              <tbody id="notificationsTableBody" class="divide-y divide-slate-800/80 text-xs">
+                <tr>
+                  <td colspan="5" class="px-5 py-8 text-center text-slate-500">En attente de connexion à l'API</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- VUE 3 : PERSONNES SURVEILLÉES & PROCHES AIDANTS (CRUD 100% API)    -->
+      <!-- ================================================================== -->
+      <section id="tab-users" class="tab-panel hidden space-y-6">
+
+        <!-- Section Personnes surveillées -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div class="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold text-white">Personnes surveillées</h2>
+              <p class="text-xs text-slate-400"><code class="text-cyan-400">GET/POST /personnes</code> • <code class="text-cyan-400">PUT/DELETE /personnes/{id}</code></p>
+            </div>
+            <button id="btnAddPersonne" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors">
+              + Ajouter une personne
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-5 py-3">ID</th>
+                  <th class="px-5 py-3">Nom & Prénom</th>
+                  <th class="px-5 py-3">Âge</th>
+                  <th class="px-5 py-3">Adresse</th>
+                  <th class="px-5 py-3">Notes</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="personnesTableBody" class="divide-y divide-slate-800/80 text-xs">
+                <tr>
+                  <td colspan="6" class="px-5 py-8 text-center text-slate-500">En attente de connexion à l'API</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Section Proches aidants -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div class="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-bold text-white">Proches aidants</h2>
+              <p class="text-xs text-slate-400"><code class="text-cyan-400">GET/POST /proches</code> • <code class="text-cyan-400">PUT/DELETE /proches/{id}</code></p>
+            </div>
+            <button id="btnAddProche" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors">
+              + Ajouter un proche aidant
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-5 py-3">Nom & Prénom</th>
+                  <th class="px-5 py-3">Personne associée</th>
+                  <th class="px-5 py-3">Courriel</th>
+                  <th class="px-5 py-3">Téléphone</th>
+                  <th class="px-5 py-3">Notification</th>
+                  <th class="px-5 py-3">Priorité</th>
+                  <th class="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="prochesTableBody" class="divide-y divide-slate-800/80 text-xs">
+                <tr>
+                  <td colspan="7" class="px-5 py-8 text-center text-slate-500">En attente de connexion à l'API</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================== -->
+      <!-- VUE 4 : PERFORMANCES IA & SEUIL DE DÉCISION                        -->
+      <!-- ================================================================== -->
+      <section id="tab-ia" class="tab-panel hidden space-y-6">
+
+        <!-- Contrôle du seuil de décision -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-base font-bold text-white">Contrôle du seuil de décision</h2>
+              <p class="text-xs text-slate-400">Envoie <code class="text-cyan-400">PUT /model/threshold</code> puis recharge <code class="text-cyan-400">GET /model/metrics</code> et <code class="text-cyan-400">GET /model/scores-distribution</code>.</p>
+            </div>
+            <button id="btnApplyThreshold" class="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors">
+              Appliquer le seuil
+            </button>
+          </div>
+
+          <div class="pt-1">
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <span class="font-medium text-slate-400">Seuil de décision</span>
+              <span id="thresholdSliderValue" class="font-mono font-bold text-cyan-400 text-sm">0.50</span>
+            </div>
+            <input id="thresholdSlider" type="range" min="0.00" max="1.00" step="0.01" value="0.50" class="w-full accent-cyan-500 cursor-pointer" />
+            <div class="flex justify-between text-[11px] font-mono text-slate-500 mt-1">
+              <span>0.00</span>
+              <span>0.50</span>
+              <span>1.00</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Graphique Distribution Normal vs Anormal (GET /model/scores-distribution) -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5">
+          <h3 class="text-sm font-bold text-white mb-1">Distribution des scores (Normal vs Anormal)</h3>
+          <p class="text-xs text-slate-400 mb-4">Source : <code class="text-cyan-400">GET /model/scores-distribution</code></p>
+          <div class="h-72 relative">
+            <canvas id="distributionChart"></canvas>
+            <div id="distributionChartEmpty" class="absolute inset-0 flex items-center justify-center bg-slate-900/85 rounded-xl text-xs text-slate-400">
+              En attente de connexion à l'API
+            </div>
+          </div>
+        </div>
+
+        <!-- Tableau comparatif des 3 modèles (GET /model/metrics) -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+          <div class="p-5 border-b border-slate-800">
+            <h3 class="text-sm font-bold text-white">Comparaison des modèles (6 métriques obligatoires)</h3>
+            <p class="text-xs text-slate-400">Source : <code class="text-cyan-400">GET /model/metrics</code></p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-5 py-3">Modèle</th>
+                  <th class="px-5 py-3">Precision</th>
+                  <th class="px-5 py-3">Recall</th>
+                  <th class="px-5 py-3">F1-score</th>
+                  <th class="px-5 py-3">Faux positifs</th>
+                  <th class="px-5 py-3">Faux positifs / jour</th>
+                  <th class="px-5 py-3">Délai de détection</th>
+                </tr>
+              </thead>
+              <tbody id="modelMetricsBody" class="divide-y divide-slate-800/80 text-xs">
+                <tr>
+                  <td colspan="7" class="px-5 py-8 text-center text-slate-500">En attente de connexion à l'API</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Pied de page -->
+    <footer class="mt-auto border-t border-slate-800 bg-slate-900/60 px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <span>VigieHome — Supervision CASAS Aruba</span>
+      <span class="px-3 py-1 rounded-full bg-slate-800 text-slate-400 font-medium">Prototype de recherche et d'ingénierie — Ne constitue pas un dispositif médical</span>
+    </footer>
+  </div>
+
+  <!-- ==================== TIROIR « CONTRAT API » ==================== -->
+  <div id="apiContractDrawer" class="fixed inset-0 z-50 hidden">
+    <div id="apiContractBackdrop" class="absolute inset-0 bg-black/70"></div>
+    <div class="absolute inset-y-0 right-0 max-w-2xl w-full bg-slate-900 border-l border-slate-800 shadow-2xl flex flex-col">
+      <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-base font-bold text-white">Contrat API REST (FastAPI / Flask)</h3>
+          <p class="text-xs text-slate-400">Toutes les routes utilisées par <code class="text-cyan-400">ApiClient</code>. Activez CORS sur le backend.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnCopyContract" class="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors">Copier tout</button>
+          <button id="btnCloseApiContract" class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="p-6 overflow-y-auto flex-1">
+        <pre id="apiContractText" class="bg-slate-950 border border-slate-800 text-slate-200 p-4 rounded-xl text-xs font-mono overflow-x-auto leading-relaxed whitespace-pre-wrap"># 1. SANTÉ DU SERVEUR
+GET  /health
+-> { "status": "ok" }
+
+# 2. SIMULATION & TEMPS RÉEL
+POST /simulation/start
+POST /simulation/pause
+POST /simulation/reset
+POST /simulation/speed
+<- { "speed": 1 | 5 | 10 | 60 }
+
+POST /anomalies/inject
+<- {
+  "anomaly_type": "inactivite_prolongee" | "sejour_inhabituel" | "activite_nocturne" | "sortie_inhabituelle" | "routine_repas_absente" | "activite_excessive",
+  "duration": 180,
+  "room": "Salle de bain 1"
+}
+
+GET  /realtime/state
+-> {
+  "status": "Normal" | "Anomalie",
+  "severity": "Normal" | "Faible" | "Moyen" | "Élevé",
+  "current_score": 0.42,
+  "threshold": 0.65,
+  "active_room": "Salon",
+  "last_activity": "Mouvement M003 ON",
+  "simulation_time": "2010-11-04 08:15:30",
+  "score_history": [
+    { "timestamp": "08:15", "score": 0.42 }
+  ]
+}
+
+GET  /events
+-> [
+  { "timestamp": "2010-11-04 08:15:30", "sensor": "M003", "value": "ON", "room": "Salon", "score": 0.42 }
+]
+
+# 3. ALERTES & NOTIFICATIONS
+GET   /alerts
+-> [
+  {
+    "id": 1,
+    "timestamp": "2010-11-04 10:42:00",
+    "personne": "Nom Prénom",
+    "anomaly_type": "Inactivité prolongée",
+    "start_time": "10:42",
+    "duration": "3 h 15",
+    "severity": "Élevé",
+    "status": "Active",
+    "message": "ALERTE - Activité inhabituelle détectée..."
+  }
+]
+
+PATCH /alerts/{id}
+<- { "status": "Acquittée" | "Faux positif" }
+
+GET   /notifications
+-> [
+  {
+    "timestamp": "2010-11-04 10:42:05",
+    "proche_aidant": "Nom Prénom",
+    "canal": "Courriel",
+    "statut": "Envoyé",
+    "message": "ALERTE - ..."
+  }
+]
+
+# 4. CRUD PERSONNES SURVEILLÉES & PROCHES AIDANTS
+GET/POST        /personnes
+PUT/DELETE      /personnes/{id}
+<- { "nom": "...", "prenom": "...", "age": 78, "adresse": "...", "notes": "..." }
+
+GET/POST        /proches
+PUT/DELETE      /proches/{id}
+<- {
+  "nom": "...",
+  "prenom": "...",
+  "personne_id": 1,
+  "courriel": "...",
+  "telephone": "...",
+  "type_notification": "courriel" | "sms" | "push",
+  "priorite": 1 | 2 | 3
+}
+
+# 5. PERFORMANCES IA & SEUIL DE DÉCISION
+PUT /model/threshold
+<- { "threshold": 0.65 }
+
+GET /model/scores-distribution
+-> {
+  "bins": ["0.0", "0.1", "0.2"],
+  "normal": [12, 45, 30],
+  "anormal": [0, 2, 8]
+}
+
+GET /model/metrics
+-> [
+  {
+    "model": "Baseline",
+    "precision": 0.62,
+    "recall": 0.75,
+    "f1": 0.68,
+    "fp": 42,
+    "fp_per_day": 1.4,
+    "detection_delay": "15 min"
+  }
+]</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODALE GÉNÉRIQUE ==================== -->
+  <div id="modalBackdrop" class="fixed inset-0 bg-black/70 z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-700">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <h3 id="modalTitle" class="text-sm font-bold text-white">Titre</h3>
+        <button id="modalCloseBtn" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="modalBody" class="p-5 text-sm text-slate-200 max-h-[75vh] overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- ==================== JAVASCRIPT VANILLA ES6+ (ZÉRO MOCK) ==================== -->
+  <script>
+    /**
+     * Client API REST unique.
+     * localStorage est utilisé UNIQUEMENT pour mémoriser l'URL de l'API et la fréquence de polling.
+     */
+    const ApiClient = {
+      baseUrl: localStorage.getItem('vigiehome_api_url') || 'http://localhost:8000',
+
+      setBaseUrl(url) {
+        this.baseUrl = (url || 'http://localhost:8000').trim().replace(/\/$/, '');
+        localStorage.setItem('vigiehome_api_url', this.baseUrl);
+      },
+
+      async request(path, options = {}) {
+        const url = `${this.baseUrl}${path}`;
+        const config = {
+          headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+          ...options,
+        };
+        const response = await fetch(url, config);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status} ${response.statusText}`);
+        }
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          return await response.json();
+        }
+        return null;
+      },
+    };
+
+    /**
+     * État mémoire alimenté exclusivement par les réponses de l'API.
+     */
+    const state = {
+      pollingTimer: null,
+      alerts: [],
+      personnes: [],
+      proches: [],
+    };
+
+    let realtimeChart = null;
+    let distributionChart = null;
+
+    /* ==================== HELPERS UI ==================== */
+    function setConnectionStatus(status) {
+      const badge = document.getElementById('apiConnectionBadge');
+      const dot = document.getElementById('apiConnectionDot');
+      const text = document.getElementById('apiConnectionText');
+
+      if (status === 'connected') {
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        text.textContent = 'Connecté';
+      } else if (status === 'error') {
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30';
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+        text.textContent = 'Erreur';
+      } else {
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700';
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+        text.textContent = 'Déconnecté';
+      }
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const styles = {
+        error: 'border-rose-500 text-rose-200 bg-slate-900',
+        success: 'border-emerald-500 text-emerald-200 bg-slate-900',
+        info: 'border-cyan-500 text-slate-200 bg-slate-900',
+      };
+      el.className = `pointer-events-auto rounded-xl shadow-xl border border-slate-700 border-l-4 px-4 py-3 text-xs font-medium ${styles[type] || styles.info}`;
+      el.textContent = message;
+      container.prepend(el);
+      setTimeout(() => { if (el.parentNode) el.remove(); }, 4500);
+    }
+
+    function openModal(title, html) {
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalBody').innerHTML = html;
+      document.getElementById('modalBackdrop').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modalBackdrop').classList.add('hidden');
+    }
+
+    function severityBadgeHtml(severity) {
+      const s = (severity || '').toLowerCase();
+      if (s.includes('élev') || s.includes('elev')) {
+        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">${severity}</span>`;
+      }
+      if (s.includes('moyen')) {
+        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">${severity}</span>`;
+      }
+      if (s.includes('faible')) {
+        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30">${severity}</span>`;
+      }
+      return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">${severity ?? '—'}</span>`;
+    }
+
+    /* ==================== GRAPHIQUES CHART.JS (VIDES PAR DÉFAUT) ==================== */
+    function initEmptyCharts() {
+      const gridColor = 'rgba(148, 163, 184, 0.12)';
+      const tickColor = '#94a3b8';
+
+      const ctxRt = document.getElementById('realtimeScoreChart').getContext('2d');
+      realtimeChart = new Chart(ctxRt, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            {
+              label: "Score d'anomalie",
+              data: [],
+              borderColor: '#22d3ee',
+              backgroundColor: 'rgba(34, 211, 238, 0.12)',
+              borderWidth: 2,
+              fill: true,
+              tension: 0.25,
+            },
+            {
+              label: 'Seuil de décision',
+              data: [],
+              borderColor: '#f43f5e',
+              borderWidth: 2,
+              borderDash: [6, 6],
+              pointRadius: 0,
+              fill: false,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 150 },
+          plugins: { legend: { labels: { color: tickColor } } },
+          scales: {
+            x: { ticks: { color: tickColor }, grid: { color: gridColor } },
+            y: { min: 0, max: 1, ticks: { color: tickColor }, grid: { color: gridColor } },
+          },
+        },
+      });
+
+      const ctxDist = document.getElementById('distributionChart').getContext('2d');
+      distributionChart = new Chart(ctxDist, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            {
+              label: 'Normal',
+              data: [],
+              borderColor: '#34d399',
+              backgroundColor: 'rgba(52, 211, 153, 0.18)',
+              fill: true,
+              tension: 0.35,
+            },
+            {
+              label: 'Anormal',
+              data: [],
+              borderColor: '#fb7185',
+              backgroundColor: 'rgba(251, 113, 133, 0.18)',
+              fill: true,
+              tension: 0.35,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: tickColor } } },
+          scales: {
+            x: { ticks: { color: tickColor }, grid: { color: gridColor } },
+            y: { beginAtZero: true, ticks: { color: tickColor }, grid: { color: gridColor } },
+          },
+        },
+      });
+    }
+
+    /* ==================== VUE 1 : SUPERVISION TEMPS RÉEL ==================== */
+    async function fetchRealtimeState(silent = false) {
+      try {
+        const data = await ApiClient.request('/realtime/state');
+        if (!data) return;
+
+        const isAlert = data.status && data.status.toLowerCase() !== 'normal';
+        const statusEl = document.getElementById('kpiStatusValue');
+        statusEl.textContent = data.status ?? '—';
+        statusEl.className = `text-xl font-bold mt-2 ${isAlert ? 'text-rose-400' : 'text-emerald-400'}`;
+        document.getElementById('kpiStatusSub').textContent = data.severity ? `Sévérité : ${data.severity}` : '—';
+
+        const score = typeof data.current_score === 'number' ? data.current_score : null;
+        const threshold = typeof data.threshold === 'number' ? data.threshold : null;
+        const scoreEl = document.getElementById('kpiScoreValue');
+        scoreEl.textContent = score !== null ? score.toFixed(3) : '—';
+        scoreEl.className = `text-2xl font-bold mt-2 font-mono ${isAlert ? 'text-rose-400' : 'text-cyan-300'}`;
+        document.getElementById('kpiThresholdValue').textContent = threshold !== null ? threshold.toFixed(2) : '—';
+
+        const bar = document.getElementById('kpiScoreBar');
+        bar.style.width = score !== null ? `${Math.min(100, Math.max(0, score * 100))}%` : '0%';
+        bar.className = `h-full rounded-full transition-all duration-300 ${isAlert ? 'bg-rose-500' : 'bg-cyan-500'}`;
+
+        const marker = document.getElementById('kpiThresholdMarker');
+        if (threshold !== null) {
+          marker.classList.remove('hidden');
+          marker.style.left = `${Math.min(100, Math.max(0, threshold * 100))}%`;
+        } else {
+          marker.classList.add('hidden');
+        }
+
+        const roomEl = document.getElementById('kpiRoomValue');
+        roomEl.textContent = data.active_room ?? '—';
+        roomEl.className = 'text-xl font-bold text-white mt-2';
+        document.getElementById('kpiRoomSub').textContent = data.last_activity ?? '—';
+        document.getElementById('simClockLabel').textContent = `Horloge simulation : ${data.simulation_time ?? '—'}`;
+
+        updateFloorplan(data.active_room || null, isAlert);
+
+        const history = Array.isArray(data.score_history) ? data.score_history : [];
+        const emptyOverlay = document.getElementById('realtimeChartEmpty');
+        if (history.length > 0) {
+          emptyOverlay.classList.add('hidden');
+          realtimeChart.data.labels = history.map((pt) => pt.timestamp ?? '');
+          realtimeChart.data.datasets[0].data = history.map((pt) => pt.score);
+          realtimeChart.data.datasets[1].data = threshold !== null ? history.map(() => threshold) : [];
+          realtimeChart.update();
+        } else {
+          emptyOverlay.classList.remove('hidden');
+        }
+      } catch (err) {
+        setConnectionStatus('error');
+        if (!silent) showToast(`GET /realtime/state : ${err.message}`, 'error');
+      }
+    }
+
+    function updateFloorplan(activeRoom, isAlert) {
+      const label = document.getElementById('floorplanActiveLabel');
+      label.textContent = activeRoom ? `Pièce active : ${activeRoom}` : 'Aucune pièce active';
+      label.className = activeRoom ? 'text-xs font-semibold text-cyan-300' : 'text-xs font-medium text-slate-500';
+
+      document.querySelectorAll('#arubaFloorplan .svg-room').forEach((g) => {
+        const roomName = g.getAttribute('data-room');
+        const rect = g.querySelector('rect');
+        g.classList.remove('svg-room-alert');
+
+        if (activeRoom && roomName.toLowerCase() === activeRoom.toLowerCase()) {
+          if (isAlert) {
+            rect.setAttribute('fill', 'rgba(244, 63, 94, 0.28)');
+            rect.setAttribute('stroke', '#f43f5e');
+            rect.setAttribute('stroke-width', '2.5');
+            g.classList.add('svg-room-alert');
+          } else {
+            rect.setAttribute('fill', 'rgba(34, 211, 238, 0.22)');
+            rect.setAttribute('stroke', '#22d3ee');
+            rect.setAttribute('stroke-width', '2.5');
+          }
+        } else {
+          rect.setAttribute('fill', '#1e293b');
+          rect.setAttribute('stroke', '#475569');
+          rect.setAttribute('stroke-width', '1.5');
+        }
+      });
+    }
+
+    async function fetchEvents(silent = false) {
+      try {
+        const data = await ApiClient.request('/events');
+        const list = Array.isArray(data) ? data : [];
+        const tbody = document.getElementById('eventsTableBody');
+        if (list.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center font-sans text-slate-500">Aucun événement retourné par l'API</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = list.map((ev) => `
+          <tr class="hover:bg-slate-800/50">
+            <td class="px-5 py-2 whitespace-nowrap text-slate-400">${ev.timestamp ?? '—'}</td>
+            <td class="px-5 py-2 font-semibold text-cyan-300">${ev.sensor ?? '—'}</td>
+            <td class="px-5 py-2 text-slate-200">${ev.value ?? '—'}</td>
+            <td class="px-5 py-2 font-sans text-slate-300">${ev.room ?? '—'}</td>
+            <td class="px-5 py-2 text-slate-200">${ev.score !== undefined && ev.score !== null ? Number(ev.score).toFixed(3) : '—'}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        if (!silent) showToast(`GET /events : ${err.message}`, 'error');
+      }
+    }
+
+    /* ==================== VUE 2 : ALERTES & NOTIFICATIONS ==================== */
+    async function fetchAlerts(silent = false) {
+      try {
+        const data = await ApiClient.request('/alerts');
+        state.alerts = Array.isArray(data) ? data : [];
+        renderAlertsTable();
+      } catch (err) {
+        if (!silent) showToast(`GET /alerts : ${err.message}`, 'error');
+      }
+    }
+
+    function renderAlertsTable() {
+      const sev = document.getElementById('filterSeverity').value;
+      const stat = document.getElementById('filterStatus').value;
+      const tbody = document.getElementById('alertsTableBody');
+
+      const activeCount = state.alerts.filter((a) => (a.status || '').toLowerCase() === 'active').length;
+      document.getElementById('kpiActiveAlertsValue').textContent = activeCount;
+      const navBadge = document.getElementById('navAlertBadge');
+      navBadge.textContent = activeCount;
+      navBadge.className = activeCount > 0
+        ? 'px-2 py-0.5 text-xs font-semibold rounded-full bg-rose-500/20 text-rose-300'
+        : 'px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-800 text-slate-400';
+
+      const filtered = state.alerts.filter((a) => {
+        const okSev = sev === 'all' || a.severity === sev;
+        const okStat = stat === 'all' || a.status === stat;
+        return okSev && okStat;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="px-5 py-8 text-center text-slate-500">Aucune alerte à afficher</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((a) => `
+        <tr class="hover:bg-slate-800/50">
+          <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${a.timestamp ?? '—'}</td>
+          <td class="px-5 py-3 text-slate-200 font-medium">${a.personne ?? '—'}</td>
+          <td class="px-5 py-3 text-slate-200">${a.anomaly_type ?? '—'}</td>
+          <td class="px-5 py-3 font-mono text-slate-300">${a.start_time ?? '—'}</td>
+          <td class="px-5 py-3 text-slate-300">${a.duration ?? '—'}</td>
+          <td class="px-5 py-3">${severityBadgeHtml(a.severity)}</td>
+          <td class="px-5 py-3"><span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200">${a.status ?? '—'}</span></td>
+          <td class="px-5 py-3 text-right whitespace-nowrap space-x-1">
+            <button onclick="patchAlert('${a.id}', 'Acquittée')" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-semibold">Acquitter</button>
+            <button onclick="patchAlert('${a.id}', 'Faux positif')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Faux positif</button>
+            <button onclick="viewAlertMessage('${a.id}')" class="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-semibold">Voir message</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    window.patchAlert = async function (id, status) {
+      try {
+        await ApiClient.request(`/alerts/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        });
+        showToast(`Alerte #${id} mise à jour : ${status}`, 'success');
+        fetchAlerts(true);
+      } catch (err) {
+        showToast(`PATCH /alerts/${id} : ${err.message}`, 'error');
+      }
+    };
+
+    window.viewAlertMessage = function (id) {
+      const item = state.alerts.find((a) => String(a.id) === String(id));
+      openModal(`Message d'alerte #${id}`, `
+        <pre class="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs whitespace-pre-wrap text-slate-200">${item?.message ?? 'Aucun message fourni par l\'API.'}</pre>
+      `);
+    };
+
+    async function fetchNotifications(silent = false) {
+      try {
+        const data = await ApiClient.request('/notifications');
+        const list = Array.isArray(data) ? data : [];
+        const tbody = document.getElementById('notificationsTableBody');
+        if (list.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center text-slate-500">Aucune notification à afficher</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = list.map((n) => `
+          <tr class="hover:bg-slate-800/50">
+            <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${n.timestamp ?? '—'}</td>
+            <td class="px-5 py-3 font-medium text-slate-200">${n.proche_aidant ?? '—'}</td>
+            <td class="px-5 py-3 text-cyan-300">${n.canal ?? '—'}</td>
+            <td class="px-5 py-3"><span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-200">${n.statut ?? '—'}</span></td>
+            <td class="px-5 py-3 text-slate-300 max-w-md truncate">${n.message ?? '—'}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        if (!silent) showToast(`GET /notifications : ${err.message}`, 'error');
+      }
+    }
+
+    /* ==================== VUE 3 : CRUD PERSONNES & PROCHES ==================== */
+    async function fetchPersonnes(silent = false) {
+      try {
+        const data = await ApiClient.request('/personnes');
+        state.personnes = Array.isArray(data) ? data : [];
+        renderPersonnesTable();
+      } catch (err) {
+        if (!silent) showToast(`GET /personnes : ${err.message}`, 'error');
+      }
+    }
+
+    function renderPersonnesTable() {
+      const tbody = document.getElementById('personnesTableBody');
+      if (state.personnes.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-8 text-center text-slate-500">Aucune personne surveillée retournée par l'API</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = state.personnes.map((p) => `
+        <tr class="hover:bg-slate-800/50">
+          <td class="px-5 py-3 font-mono text-slate-400">${p.id ?? '—'}</td>
+          <td class="px-5 py-3 font-semibold text-white">${p.nom ?? ''} ${p.prenom ?? ''}</td>
+          <td class="px-5 py-3 text-slate-300">${p.age ?? '—'}</td>
+          <td class="px-5 py-3 text-slate-300">${p.adresse ?? '—'}</td>
+          <td class="px-5 py-3 text-slate-400">${p.notes ?? '—'}</td>
+          <td class="px-5 py-3 text-right whitespace-nowrap space-x-1">
+            <button onclick="openPersonneModal('${p.id}')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium">Modifier</button>
+            <button onclick="deletePersonne('${p.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-medium">Supprimer</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    window.openPersonneModal = function (editId = null) {
+      const p = editId ? state.personnes.find((x) => String(x.id) === String(editId)) : null;
+      openModal(p ? 'Modifier la personne surveillée' : 'Ajouter une personne surveillée', `
+        <form id="personneForm" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Nom</label>
+              <input name="nom" required value="${p?.nom ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Prénom</label>
+              <input name="prenom" required value="${p?.prenom ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Âge</label>
+              <input name="age" type="number" min="0" value="${p?.age ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+            <div class="col-span-2">
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Adresse</label>
+              <input name="adresse" value="${p?.adresse ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
+            <textarea name="notes" rows="2" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">${p?.notes ?? ''}</textarea>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Annuler</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Enregistrer</button>
+          </div>
+        </form>
+      `);
+
+      document.getElementById('personneForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          nom: fd.get('nom'),
+          prenom: fd.get('prenom'),
+          age: fd.get('age') ? Number(fd.get('age')) : null,
+          adresse: fd.get('adresse'),
+          notes: fd.get('notes'),
+        };
+        try {
+          if (p) {
+            await ApiClient.request(`/personnes/${encodeURIComponent(p.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+            showToast('Personne mise à jour.', 'success');
+          } else {
+            await ApiClient.request('/personnes', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('Personne ajoutée.', 'success');
+          }
+          closeModal();
+          fetchPersonnes(true);
+        } catch (err) {
+          showToast(`Erreur sauvegarde personne : ${err.message}`, 'error');
+        }
+      });
+    };
+
+    window.deletePersonne = async function (id) {
+      try {
+        await ApiClient.request(`/personnes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('Personne supprimée.', 'success');
+        fetchPersonnes(true);
+      } catch (err) {
+        showToast(`DELETE /personnes/${id} : ${err.message}`, 'error');
+      }
+    };
+
+    async function fetchProches(silent = false) {
+      try {
+        const data = await ApiClient.request('/proches');
+        state.proches = Array.isArray(data) ? data : [];
+        renderProchesTable();
+      } catch (err) {
+        if (!silent) showToast(`GET /proches : ${err.message}`, 'error');
+      }
+    }
+
+    function renderProchesTable() {
+      const tbody = document.getElementById('prochesTableBody');
+      if (state.proches.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-500">Aucun proche aidant retourné par l'API</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = state.proches.map((c) => {
+        const linked = state.personnes.find((p) => String(p.id) === String(c.personne_id));
+        const personLabel = linked ? `${linked.nom} ${linked.prenom}` : (c.personne_id ?? '—');
+        return `
+          <tr class="hover:bg-slate-800/50">
+            <td class="px-5 py-3 font-semibold text-white">${c.nom ?? ''} ${c.prenom ?? ''}</td>
+            <td class="px-5 py-3 text-slate-300">${personLabel}</td>
+            <td class="px-5 py-3 font-mono text-slate-300">${c.courriel ?? c.email ?? '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-300">${c.telephone ?? '—'}</td>
+            <td class="px-5 py-3 text-cyan-300 uppercase">${c.type_notification ?? '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-200">${c.priorite ?? '—'}</td>
+            <td class="px-5 py-3 text-right whitespace-nowrap space-x-1">
+              <button onclick="openProcheModal('${c.id}')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium">Modifier</button>
+              <button onclick="deleteProche('${c.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-medium">Supprimer</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    window.openProcheModal = function (editId = null) {
+      const c = editId ? state.proches.find((x) => String(x.id) === String(editId)) : null;
+      const personOptions = state.personnes.length
+        ? state.personnes.map((p) => `<option value="${p.id}" ${c && String(c.personne_id) === String(p.id) ? 'selected' : ''}>${p.nom} ${p.prenom}</option>`).join('')
+        : `<option value="">Aucune personne chargée</option>`;
+
+      openModal(c ? 'Modifier le proche aidant' : 'Ajouter un proche aidant', `
+        <form id="procheForm" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Nom</label>
+              <input name="nom" required value="${c?.nom ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Prénom</label>
+              <input name="prenom" required value="${c?.prenom ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Personne associée</label>
+            <select name="personne_id" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">${personOptions}</select>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Courriel</label>
+              <input name="courriel" type="email" required value="${c?.courriel ?? c?.email ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Téléphone</label>
+              <input name="telephone" value="${c?.telephone ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Type de notification</label>
+              <select name="type_notification" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+                <option value="courriel" ${c?.type_notification === 'courriel' ? 'selected' : ''}>Courriel</option>
+                <option value="sms" ${c?.type_notification === 'sms' ? 'selected' : ''}>SMS</option>
+                <option value="push" ${c?.type_notification === 'push' ? 'selected' : ''}>Push</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1">Priorité</label>
+              <select name="priorite" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+                <option value="1" ${String(c?.priorite) === '1' ? 'selected' : ''}>1 (Haute)</option>
+                <option value="2" ${String(c?.priorite) === '2' ? 'selected' : ''}>2 (Moyenne)</option>
+                <option value="3" ${String(c?.priorite) === '3' ? 'selected' : ''}>3 (Basse)</option>
+              </select>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Annuler</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Enregistrer</button>
+          </div>
+        </form>
+      `);
+
+      document.getElementById('procheForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          nom: fd.get('nom'),
+          prenom: fd.get('prenom'),
+          personne_id: fd.get('personne_id') || null,
+          courriel: fd.get('courriel'),
+          telephone: fd.get('telephone'),
+          type_notification: fd.get('type_notification'),
+          priorite: Number(fd.get('priorite')),
+        };
+        try {
+          if (c) {
+            await ApiClient.request(`/proches/${encodeURIComponent(c.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+            showToast('Proche aidant mis à jour.', 'success');
+          } else {
+            await ApiClient.request('/proches', { method: 'POST', body: JSON.stringify(payload) });
+            showToast('Proche aidant ajouté.', 'success');
+          }
+          closeModal();
+          fetchProches(true);
+        } catch (err) {
+          showToast(`Erreur sauvegarde proche : ${err.message}`, 'error');
+        }
+      });
+    };
+
+    window.deleteProche = async function (id) {
+      try {
+        await ApiClient.request(`/proches/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast('Proche aidant supprimé.', 'success');
+        fetchProches(true);
+      } catch (err) {
+        showToast(`DELETE /proches/${id} : ${err.message}`, 'error');
+      }
+    };
+
+    /* ==================== VUE 4 : PERFORMANCES IA & SEUIL ==================== */
+    async function fetchScoresDistribution(silent = false) {
+      try {
+        const data = await ApiClient.request('/model/scores-distribution');
+        const emptyEl = document.getElementById('distributionChartEmpty');
+        if (data && Array.isArray(data.bins) && data.bins.length > 0) {
+          emptyEl.classList.add('hidden');
+          distributionChart.data.labels = data.bins;
+          distributionChart.data.datasets[0].data = data.normal || [];
+          distributionChart.data.datasets[1].data = data.anormal || [];
+          distributionChart.update();
+        } else {
+          emptyEl.classList.remove('hidden');
+        }
+      } catch (err) {
+        if (!silent) showToast(`GET /model/scores-distribution : ${err.message}`, 'error');
+      }
+    }
+
+    async function fetchModelMetrics(silent = false) {
+      try {
+        const data = await ApiClient.request('/model/metrics');
+        const list = Array.isArray(data) ? data : [];
+        const tbody = document.getElementById('modelMetricsBody');
+        if (list.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-500">Aucune métrique retournée par l'API</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = list.map((m) => `
+          <tr class="hover:bg-slate-800/50">
+            <td class="px-5 py-3 font-semibold text-white">${m.model ?? m.name ?? '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-200">${m.precision !== undefined ? Number(m.precision).toFixed(2) : '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-200">${m.recall !== undefined ? Number(m.recall).toFixed(2) : '—'}</td>
+            <td class="px-5 py-3 font-mono font-bold text-cyan-300">${m.f1 !== undefined ? Number(m.f1).toFixed(2) : '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-200">${m.fp ?? '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-200">${m.fp_per_day !== undefined ? Number(m.fp_per_day).toFixed(2) : '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-200">${m.detection_delay ?? '—'}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        if (!silent) showToast(`GET /model/metrics : ${err.message}`, 'error');
+      }
+    }
+
+    /* ==================== CONNEXION, POLLING & ACTUALISATION ==================== */
+    function configurePolling() {
+      if (state.pollingTimer) {
+        clearInterval(state.pollingTimer);
+        state.pollingTimer = null;
+      }
+      const intervalMs = Number(document.getElementById('pollingSelect').value);
+      localStorage.setItem('vigiehome_polling_ms', String(intervalMs));
+      if (intervalMs > 0) {
+        state.pollingTimer = setInterval(() => {
+          fetchRealtimeState(true);
+          fetchEvents(true);
+          fetchAlerts(true);
+        }, intervalMs);
+      }
+    }
+
+    async function refreshAllData(silent = true) {
+      await Promise.allSettled([
+        fetchRealtimeState(silent),
+        fetchEvents(silent),
+        fetchAlerts(silent),
+        fetchNotifications(silent),
+        fetchPersonnes(silent),
+        fetchProches(silent),
+        fetchScoresDistribution(silent),
+        fetchModelMetrics(silent),
+      ]);
+    }
+
+    async function testAndConnect() {
+      ApiClient.setBaseUrl(document.getElementById('apiUrlInput').value);
+      try {
+        await ApiClient.request('/health');
+        setConnectionStatus('connected');
+        showToast(`Connecté à ${ApiClient.baseUrl}`, 'success');
+        await refreshAllData(true);
+        configurePolling();
+      } catch (err) {
+        setConnectionStatus('error');
+        showToast(`Échec connexion (${ApiClient.baseUrl}/health) : ${err.message}`, 'error');
+      }
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-panel').forEach((el) => el.classList.add('hidden'));
+      document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        if (btn.dataset.tab === tabName) {
+          btn.className = 'nav-btn w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-medium transition-colors bg-indigo-600/20 text-cyan-300 border border-indigo-500/30';
+        } else {
+          btn.className = 'nav-btn w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-medium transition-colors text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 border border-transparent';
+        }
+      });
+
+      document.getElementById('sidebar').classList.add('-translate-x-full');
+      document.getElementById('sidebarOverlay').classList.add('hidden');
+    }
+
+    /* ==================== INITIALISATION DOM ==================== */
+    window.addEventListener('DOMContentLoaded', () => {
+      initEmptyCharts();
+
+      // Restauration des préférences autorisées (URL API et polling uniquement)
+      document.getElementById('apiUrlInput').value = ApiClient.baseUrl;
+      const savedPolling = localStorage.getItem('vigiehome_polling_ms');
+      if (savedPolling !== null) {
+        document.getElementById('pollingSelect').value = savedPolling;
+      }
+
+      // Topbar
+      document.getElementById('btnConnectApi').addEventListener('click', testAndConnect);
+      document.getElementById('pollingSelect').addEventListener('change', configurePolling);
+      document.getElementById('btnRefreshAll').addEventListener('click', () => refreshAllData(false));
+
+      // Navigation
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      // Sidebar mobile
+      document.getElementById('openSidebarBtn').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.remove('-translate-x-full');
+        document.getElementById('sidebarOverlay').classList.remove('hidden');
+      });
+      const closeSidebar = () => {
+        document.getElementById('sidebar').classList.add('-translate-x-full');
+        document.getElementById('sidebarOverlay').classList.add('hidden');
+      };
+      document.getElementById('closeSidebarBtn').addEventListener('click', closeSidebar);
+      document.getElementById('sidebarOverlay').addEventListener('click', closeSidebar);
+
+      // Tiroir Contrat API + Copie compatible iframe
+      const drawer = document.getElementById('apiContractDrawer');
+      document.getElementById('btnOpenApiContract').addEventListener('click', () => drawer.classList.remove('hidden'));
+      document.getElementById('btnCloseApiContract').addEventListener('click', () => drawer.classList.add('hidden'));
+      document.getElementById('apiContractBackdrop').addEventListener('click', () => drawer.classList.add('hidden'));
+      document.getElementById('btnCopyContract').addEventListener('click', () => {
+        const text = document.getElementById('apiContractText').textContent;
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Contrat API copié dans le presse-papiers.', 'success');
+      });
+
+      // Modale générique
+      document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
+      document.getElementById('modalBackdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'modalBackdrop') closeModal();
+      });
+
+      // Contrôles Simulation
+      document.getElementById('btnSimStart').addEventListener('click', async () => {
+        try {
+          await ApiClient.request('/simulation/start', { method: 'POST' });
+          showToast('Simulation démarrée.', 'success');
+          fetchRealtimeState(true);
+        } catch (err) {
+          showToast(`POST /simulation/start : ${err.message}`, 'error');
+        }
+      });
+
+      document.getElementById('btnSimPause').addEventListener('click', async () => {
+        try {
+          await ApiClient.request('/simulation/pause', { method: 'POST' });
+          showToast('Simulation mise en pause.', 'info');
+          fetchRealtimeState(true);
+        } catch (err) {
+          showToast(`POST /simulation/pause : ${err.message}`, 'error');
+        }
+      });
+
+      document.getElementById('btnSimReset').addEventListener('click', async () => {
+        try {
+          await ApiClient.request('/simulation/reset', { method: 'POST' });
+          showToast('Simulation réinitialisée.', 'info');
+          fetchRealtimeState(true);
+          fetchEvents(true);
+        } catch (err) {
+          showToast(`POST /simulation/reset : ${err.message}`, 'error');
+        }
+      });
+
+      document.querySelectorAll('.speed-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const speed = Number(btn.dataset.speed);
+          try {
+            await ApiClient.request('/simulation/speed', {
+              method: 'POST',
+              body: JSON.stringify({ speed }),
+            });
+            document.querySelectorAll('.speed-btn').forEach((b) => {
+              b.className = 'speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white';
+            });
+            btn.className = 'speed-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white';
+            showToast(`Vitesse définie à ${speed}x.`, 'success');
+          } catch (err) {
+            showToast(`POST /simulation/speed : ${err.message}`, 'error');
+          }
+        });
+      });
+
+      // Injection d'anomalie
+      document.getElementById('injectAnomalyForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const anomaly_type = document.getElementById('injectScenario').value;
+        const durationVal = document.getElementById('injectDuration').value;
+        const roomVal = document.getElementById('injectRoom').value;
+        const payload = { anomaly_type };
+        if (durationVal) payload.duration = Number(durationVal);
+        if (roomVal) payload.room = roomVal;
+
+        try {
+          await ApiClient.request('/anomalies/inject', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          showToast(`Anomalie injectée : ${anomaly_type}`, 'success');
+          fetchRealtimeState(true);
+          fetchAlerts(true);
+        } catch (err) {
+          showToast(`POST /anomalies/inject : ${err.message}`, 'error');
+        }
+      });
+
+      // Filtres Alertes
+      document.getElementById('filterSeverity').addEventListener('change', renderAlertsTable);
+      document.getElementById('filterStatus').addEventListener('change', renderAlertsTable);
+
+      // CRUD Personnes & Proches
+      document.getElementById('btnAddPersonne').addEventListener('click', () => openPersonneModal());
+      document.getElementById('btnAddProche').addEventListener('click', () => openProcheModal());
+
+      // Seuil IA
+      const slider = document.getElementById('thresholdSlider');
+      slider.addEventListener('input', (e) => {
+        document.getElementById('thresholdSliderValue').textContent = Number(e.target.value).toFixed(2);
+      });
+      document.getElementById('btnApplyThreshold').addEventListener('click', async () => {
+        const threshold = Number(slider.value);
+        try {
+          await ApiClient.request('/model/threshold', {
+            method: 'PUT',
+            body: JSON.stringify({ threshold }),
+          });
+          showToast(`Seuil ${threshold.toFixed(2)} appliqué.`, 'success');
+          await Promise.allSettled([fetchModelMetrics(true), fetchScoresDistribution(true)]);
+        } catch (err) {
+          showToast(`PUT /model/threshold : ${err.message}`, 'error');
+        }
+      });
+    });
+  </script>
+</body>
+</html>
