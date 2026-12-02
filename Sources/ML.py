@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 from sklearn.metrics import precision_score, recall_score, f1_score, confusion_matrix
 from sklearn.svm import OneClassSVM
+from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
 
 
@@ -56,14 +57,14 @@ def execute_Baseline(df):
     return df_eval
 
 
-def evaluer_modele(df_eval, colonne_verite_terrain='anomalie_reelle'):
+def evaluer_modele(df_eval, colonne_verite_terrain='anomalie_reelle', colonne_pred='prediction_baseline'):
     """
     Compare les prédictions de la baseline avec les vraies anomalies injectées.
     """
 
     # Extraction des colonnes pour simplifier la lecture
     y_vrai = df_eval[colonne_verite_terrain]
-    y_pred = df_eval['prediction_baseline']
+    y_pred = df_eval[colonne_pred]
 
     # 1. Calcul des métriques statistiques standards
     # zero_division=0 évite les crashs si le modèle ne prédit aucune anomalie
@@ -73,7 +74,7 @@ def evaluer_modele(df_eval, colonne_verite_terrain='anomalie_reelle'):
 
     # 2. Extraction des Faux Positifs (fausses alertes) via la matrice de confusion
     # tn (Vrais Négatifs), fp (Faux Positifs), fn (Faux Négatifs), tp (Vrais Positifs)
-    tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred).ravel()
+    tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
 
     # 3. Calcul de la métrique métier : Faux Positifs par jour
     # On calcule la durée totale du dataset évalué
@@ -134,23 +135,78 @@ def comparer_hyperparametres_ocsvm(df_train, df_test, colonnes_features, colonne
     valeurs_nu = [0.001, 0.01, 0.05, 0.1]
     
     print("=== COMPARAISON DES HYPERPARAMÈTRES (One-Class SVM) ===")
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(df_train[colonnes_features])
+    X_test_scaled = scaler.transform(df_test[colonnes_features])
+
     for nu_val in valeurs_nu:
         # On utilise une variante de ta fonction S7 qui accepte le paramètre nu
         modele_svm = OneClassSVM(kernel='rbf', gamma='scale', nu=nu_val)
         
-        # (Ici on suppose que tu as fait ton StandardScaler avant)
-        modele_svm.fit(df_train[colonnes_features])
-        predictions = modele_svm.predict(df_test[colonnes_features])
+        modele_svm.fit(X_train_scaled)
+        predictions = modele_svm.predict(X_test_scaled)
         
         # Conversion -1/1 en 1/0
         y_pred = np.where(predictions == -1, 1, 0)
         y_vrai = df_test[colonne_verite]
         
         # Calcul rapide des Faux Positifs
-        tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred).ravel()
+        tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
         nb_jours = max(1, (df_test['timestamp'].max() - df_test['timestamp'].min()).days)
         
         print(f"Test avec nu={nu_val} -> F1-Score: {f1_score(y_vrai, y_pred, zero_division=0):.2f} | Faux Positifs/Jour: {fp/nb_jours:.1f}")
+
+
+
+
+def executer_modele_if(df_train, df_test, colonnes_features, contamination=0.01):
+    """
+    Entraîne un modèle Isolation Forest sur les données normales
+    et prédit les anomalies sur le jeu de test.
+    """
+    # 1. Initialisation du modèle
+    # n_estimators : nombre d'arbres dans la forêt (100 est un bon standard)
+    # contamination : % d'anomalies attendu (l'équivalent du 'nu' du SVM)
+    # random_state=42 : garantit que les résultats sont reproductibles à chaque lancement
+    modele_if = IsolationForest(n_estimators=100, contamination=contamination, random_state=42)
+
+    # 2. Entraînement uniquement sur les données normales
+    modele_if.fit(df_train[colonnes_features])
+
+    # 3. Prédictions sur le jeu de test
+    df_resultats = df_test.copy()
+    predictions_brutes = modele_if.predict(df_test[colonnes_features])
+    
+    # Même logique que le SVM : -1 devient 1 (Anomalie), 1 devient 0 (Normal)
+    df_resultats['prediction_ml'] = np.where(predictions_brutes == -1, 1, 0)
+
+    # 4. Score d'anomalie continu (inversé pour que plus le score est grand, plus c'est anormal)
+    df_resultats['score_anomalie'] = -modele_if.decision_function(df_test[colonnes_features])
+
+    return df_resultats, modele_if
+
+
+
+
+
+def comparer_hyperparametres_if(df_train, df_test, colonnes_features, colonne_verite='anomalie_reelle'):
+    """
+    Teste différentes valeurs de 'contamination' pour l'Isolation Forest.
+    """
+    valeurs_contamination = [0.001, 0.01, 0.05, 0.1]
+    
+    print("=== COMPARAISON DES HYPERPARAMÈTRES (Isolation Forest) ===")
+    for cont in valeurs_contamination:
+        df_res, _ = executer_modele_if(df_train, df_test, colonnes_features, contamination=cont)
+        
+        y_vrai = df_res[colonne_verite]
+        y_pred = df_res['prediction_ml']
+        
+        tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
+        nb_jours = max(1, (df_res['timestamp'].max() - df_res['timestamp'].min()).days)
+        f1 = f1_score(y_vrai, y_pred, zero_division=0)
+        
+        print(f"Test avec contamination={cont} -> F1-Score: {f1:.2f} | Faux Positifs/Jour: {fp/nb_jours:.1f}")
 
 
 
