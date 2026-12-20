@@ -1,4 +1,5 @@
-from typing import Optional
+import random
+from typing import Iterable, Optional
 
 import pandas as pd
 import numpy as np
@@ -249,172 +250,587 @@ def extraire_alertes_baseline(
     return resultats
 
 
-def evaluer_modele(df_eval, colonne_verite_terrain='anomalie_reelle', colonne_pred='prediction_baseline'):
+COLONNES_NUMERIQUES_BASE_ML = (
+    "niveau_activite",
+    "nb_capteurs_actifs",
+    "inactivite",
+    "duree_fenetre",
+)
+
+
+def preparer_features_ml(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """
-    Compare les prédictions de la baseline avec les vraies anomalies injectées.
+    Extrait les features numériques et temporelles pour les modèles ML à partir
+    de DataFrames issus de construire_dataframe_fenetres().
+
+    - Ajoute `heure`, `jour_semaine`, `heure_sin`, `heure_cos`.
+    - Applique un one-hot encoding sur `piece_dominante` et aligne strictement
+      les colonnes de `df_test` sur celles de `df_train` (fill_value=0).
+    - Conserve intactes toutes les colonnes d'origine (`timestamp`, `anomalie_reelle`, etc.).
     """
+    for nom, df_courant in (("df_train", df_train), ("df_test", df_test)):
+        for col in ("timestamp", "piece_dominante"):
+            if col not in df_courant.columns:
+                raise ValueError(
+                    f"Colonne requise manquante dans {nom} pour preparer_features_ml : {col}"
+                )
 
-    # Extraction des colonnes pour simplifier la lecture
-    y_vrai = df_eval[colonne_verite_terrain]
-    y_pred = df_eval[colonne_pred]
+    df_train_ml = df_train.copy()
+    df_test_ml = df_test.copy()
 
-    # 1. Calcul des métriques statistiques standards
-    # zero_division=0 évite les crashs si le modèle ne prédit aucune anomalie
-    precision = precision_score(y_vrai, y_pred, zero_division=0)
-    rappel = recall_score(y_vrai, y_pred, zero_division=0)
-    f1 = f1_score(y_vrai, y_pred, zero_division=0)
+    def _ajouter_features_temporelles(df_cible: pd.DataFrame) -> None:
+        ts = pd.to_datetime(df_cible["timestamp"])
+        df_cible["timestamp"] = ts
+        heure_continue = ts.dt.hour + ts.dt.minute / 60.0
+        df_cible["heure"] = ts.dt.hour.astype(float)
+        df_cible["jour_semaine"] = ts.dt.dayofweek.astype(float)
+        df_cible["heure_sin"] = np.sin(2.0 * np.pi * heure_continue / 24.0)
+        df_cible["heure_cos"] = np.cos(2.0 * np.pi * heure_continue / 24.0)
 
-    # 2. Extraction des Faux Positifs (fausses alertes) via la matrice de confusion
-    # tn (Vrais Négatifs), fp (Faux Positifs), fn (Faux Négatifs), tp (Vrais Positifs)
+    _ajouter_features_temporelles(df_train_ml)
+    _ajouter_features_temporelles(df_test_ml)
+
+    colonnes_base = [
+        col for col in COLONNES_NUMERIQUES_BASE_ML if col in df_train_ml.columns
+    ]
+    for col in colonnes_base:
+        df_train_ml[col] = pd.to_numeric(df_train_ml[col], errors="coerce").fillna(0.0)
+        if col not in df_test_ml.columns:
+            df_test_ml[col] = 0.0
+        else:
+            df_test_ml[col] = pd.to_numeric(df_test_ml[col], errors="coerce").fillna(0.0)
+
+    dummies_train = pd.get_dummies(
+        df_train_ml["piece_dominante"].fillna("Inactif").astype(str),
+        prefix="piece",
+        dtype=float,
+    )
+    dummies_test = pd.get_dummies(
+        df_test_ml["piece_dominante"].fillna("Inactif").astype(str),
+        prefix="piece",
+        dtype=float,
+    ).reindex(columns=dummies_train.columns, fill_value=0.0)
+
+    # Supprime d'éventuelles colonnes piece_* préexistantes avant concaténation
+    cols_piece = list(dummies_train.columns)
+    df_train_ml = df_train_ml.drop(columns=cols_piece, errors="ignore")
+    df_test_ml = df_test_ml.drop(columns=cols_piece, errors="ignore")
+
+    df_train_ml = pd.concat([df_train_ml, dummies_train], axis=1)
+    df_test_ml = pd.concat([df_test_ml, dummies_test], axis=1)
+
+    colonnes_temporelles = ["heure", "jour_semaine", "heure_sin", "heure_cos"]
+    colonnes_features = colonnes_base + colonnes_temporelles + cols_piece
+
+    return df_train_ml, df_test_ml, colonnes_features
+
+
+def separer_train_test(
+    df_fenetres: pd.DataFrame,
+    ratio_train: float = 0.7,
+    seed: int = 42,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Découpe chronologiquement `df_fenetres` (sans shuffle) en :
+      - `df_train` : premiers `ratio_train` (comportement normal uniquement)
+      - `df_test` : reste des fenêtres, sur lequel les 5 anomalies de la baseline
+        sont injectées via `injecter_anomalies_fenetres()`.
+    """
+    if not 0.0 < ratio_train < 1.0:
+        raise ValueError("ratio_train doit être strictement compris entre 0 et 1.")
+    if "timestamp" not in df_fenetres.columns:
+        raise ValueError("La colonne 'timestamp' est requise pour separer_train_test.")
+    if len(df_fenetres) < 2:
+        raise ValueError("df_fenetres doit contenir au moins 2 lignes.")
+
+    from traitement import injecter_anomalies_fenetres
+
+    df_trie = df_fenetres.copy()
+    df_trie["timestamp"] = pd.to_datetime(df_trie["timestamp"])
+    df_trie = df_trie.sort_values("timestamp").reset_index(drop=True)
+
+    idx_split = int(len(df_trie) * ratio_train)
+    idx_split = max(1, min(idx_split, len(df_trie) - 1))
+
+    df_train = df_trie.iloc[:idx_split].copy().reset_index(drop=True)
+    df_test_brut = df_trie.iloc[idx_split:].copy().reset_index(drop=True)
+    df_test = injecter_anomalies_fenetres(df_test_brut, rng=random.Random(seed))
+
+    return df_train, df_test
+
+
+def normaliser_scores(scores_train, scores_test) -> np.ndarray:
+    """
+    Normalise `scores_test` dans [0, 1] à partir du min et du max de `scores_train`
+    (avec écrêtage via `np.clip`).
+    """
+    s_train = np.asarray(scores_train, dtype=float)
+    s_test = np.asarray(scores_test, dtype=float)
+
+    if s_test.size == 0:
+        return np.array([], dtype=float)
+    if s_train.size == 0:
+        return np.clip(s_test, 0.0, 1.0)
+
+    min_train = float(np.min(s_train))
+    max_train = float(np.max(s_train))
+    amplitude = max_train - min_train
+
+    if amplitude <= 0.0:
+        return np.where(s_test > max_train, 1.0, 0.0).astype(float)
+
+    return np.clip((s_test - min_train) / amplitude, 0.0, 1.0)
+
+
+def appliquer_seuil(
+    df_resultats: pd.DataFrame,
+    seuil: float = 0.5,
+    colonne_score: str = "score_anomalie",
+    colonne_pred: str = "prediction_ml",
+) -> pd.DataFrame:
+    """
+    Applique un seuil de décision sur une colonne de score continu :
+    `prediction_ml = (score >= seuil).astype(int)`.
+    """
+    if colonne_score not in df_resultats.columns:
+        raise ValueError(f"Colonne de score introuvable : {colonne_score}")
+
+    df_out = df_resultats.copy()
+    df_out[colonne_pred] = (df_out[colonne_score] >= seuil).astype(int)
+    return df_out
+
+
+def calculer_delai_detection(
+    df_eval: pd.DataFrame,
+    colonne_verite_terrain: str = "anomalie_reelle",
+    colonne_pred: str = "prediction_baseline",
+) -> Optional[float]:
+    """
+    Repère chaque épisode continu où `colonne_verite_terrain == 1` et calcule
+    le délai moyen (en minutes) entre le début de l'épisode et la première
+    fenêtre où `colonne_pred == 1`.
+
+    Retourne `None` si aucun épisode n'est présent ou si aucun épisode n'a été détecté.
+    """
+    if df_eval.empty:
+        return None
+
+    df_trie = df_eval.copy()
+    df_trie["timestamp"] = pd.to_datetime(df_trie["timestamp"])
+    df_trie = df_trie.sort_values("timestamp").reset_index(drop=True)
+
+    y_vrai = df_trie[colonne_verite_terrain].astype(int).to_numpy()
+    y_pred = df_trie[colonne_pred].astype(int).to_numpy()
+    timestamps = df_trie["timestamp"].to_numpy()
+
+    delais_minutes: list[float] = []
+    en_episode = False
+    debut_episode = None
+    episode_detecte = False
+
+    for i in range(len(df_trie)):
+        if y_vrai[i] == 1:
+            if not en_episode:
+                en_episode = True
+                debut_episode = timestamps[i]
+                episode_detecte = False
+            if not episode_detecte and y_pred[i] == 1:
+                delai_sec = (
+                    pd.Timestamp(timestamps[i]) - pd.Timestamp(debut_episode)
+                ).total_seconds()
+                delais_minutes.append(max(0.0, delai_sec / 60.0))
+                episode_detecte = True
+        else:
+            en_episode = False
+            debut_episode = None
+            episode_detecte = False
+
+    if not delais_minutes:
+        return None
+    return float(np.mean(delais_minutes))
+
+
+def evaluer_modele(
+    df_eval: pd.DataFrame,
+    colonne_verite_terrain: str = "anomalie_reelle",
+    colonne_pred: str = "prediction_baseline",
+    nom_modele: str = "Baseline",
+    verbose: bool = True,
+) -> dict:
+    """
+    Compare les prédictions d'un modèle avec les vraies anomalies injectées
+    et retourne un dictionnaire compatible avec `GET /model/metrics`.
+    """
+    y_vrai = df_eval[colonne_verite_terrain].astype(int)
+    y_pred = df_eval[colonne_pred].astype(int)
+
+    precision = float(precision_score(y_vrai, y_pred, zero_division=0))
+    rappel = float(recall_score(y_vrai, y_pred, zero_division=0))
+    f1 = float(f1_score(y_vrai, y_pred, zero_division=0))
+
     tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
 
-    # 3. Calcul de la métrique métier : Faux Positifs par jour
-    # On calcule la durée totale du dataset évalué
-    nb_jours = (df_eval['timestamp'].max() - df_eval['timestamp'].min()).days
+    ts = pd.to_datetime(df_eval["timestamp"])
+    nb_jours = int((ts.max() - ts.min()).days) if not ts.empty else 0
+    if nb_jours <= 0:
+        nb_jours = 1
+    fp_par_jour = float(fp) / nb_jours
 
-    # Sécurité au cas où on teste sur un bout de fichier de moins de 24h
-    if nb_jours == 0:
-        nb_jours = 1 
-        
-    fp_par_jour = fp / nb_jours
-    
-    # 4. Affichage propre du rapport pour vos tests en console
-    print("\n=== RAPPORT D'ÉVALUATION : BASELINE ===")
-    print(f"Précision : {precision:.2f} (Quand l'alarme sonne, est-ce justifié ?)")
-    print(f"Rappel    : {rappel:.2f} (Combien de vraies anomalies ont été détectées ?)")
-    print(f"F1-Score  : {f1:.2f} (Le compromis global)")
-    print("-" * 40)
-    print(f"Faux Négatifs (Ratés) : {fn}")
-    print(f"Faux Positifs (Total) : {fp}")
-    print(f"Faux Positifs / Jour  : {fp_par_jour:.2f}")
-    print("=======================================\n")
-    
-    return precision, rappel, f1, fp_par_jour
+    delai_min = calculer_delai_detection(
+        df_eval,
+        colonne_verite_terrain=colonne_verite_terrain,
+        colonne_pred=colonne_pred,
+    )
+    delai_str = f"{delai_min:.1f} min" if delai_min is not None else "N/A"
+
+    if verbose:
+        print(f"\n=== RAPPORT D'ÉVALUATION : {nom_modele.upper()} ===")
+        print(f"Précision : {precision:.2f} (Quand l'alarme sonne, est-ce justifié ?)")
+        print(f"Rappel    : {rappel:.2f} (Combien de vraies anomalies ont été détectées ?)")
+        print(f"F1-Score  : {f1:.2f} (Le compromis global)")
+        print(f"Délai moy.: {delai_str}")
+        print("-" * 40)
+        print(f"Faux Négatifs (Ratés) : {fn}")
+        print(f"Faux Positifs (Total) : {fp}")
+        print(f"Faux Positifs / Jour  : {fp_par_jour:.2f}")
+        print("=======================================\n")
+
+    return {
+        "model": nom_modele,
+        "precision": round(precision, 4),
+        "recall": round(rappel, 4),
+        "f1": round(f1, 4),
+        "fp": int(fp),
+        "fp_per_day": round(fp_par_jour, 4),
+        "detection_delay": delai_str,
+        "detection_delay_min": round(delai_min, 2) if delai_min is not None else None,
+    }
 
 
-def executer_modele_ocsvm(df_train, df_test, colonnes_features):
+def executer_modele_ocsvm(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+    colonnes_features: list[str],
+    nu: float = 0.01,
+    seuil: Optional[float] = None,
+):
     """
-    Entraîne un modèle One-Class SVM sur les données normales
-    et détecte les anomalies sur les données de test.
+    Entraîne un modèle One-Class SVM sur les données normales, retourne des
+    scores normalisés dans [0, 1] et applique un seuil configurable si fourni.
     """
-    # 1. Mise à l'échelle obligatoire pour le SVM !
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(df_train[colonnes_features])
     X_test_scaled = scaler.transform(df_test[colonnes_features])
 
-    # 2. Initialisation du One-Class SVM
-    # 'nu' est l'équivalent de 'contamination' (le % d'anomalies attendu)
-    modele_svm = OneClassSVM(kernel='rbf', gamma='scale', nu=0.01)
-
-    # 3. Entraînement
+    modele_svm = OneClassSVM(kernel="rbf", gamma="scale", nu=nu)
     modele_svm.fit(X_train_scaled)
 
-    # 4. Prédictions
+    scores_train_bruts = -modele_svm.decision_function(X_train_scaled)
+    scores_test_bruts = -modele_svm.decision_function(X_test_scaled)
+
     df_resultats = df_test.copy()
-    predictions_brutes = modele_svm.predict(X_test_scaled)
-    df_resultats['prediction_ml'] = np.where(predictions_brutes == -1, 1, 0)
-    
-    # 5. Score d'anomalie continu (inversé pour que les gros scores = anomalie)
-    df_resultats['score_anomalie'] = -modele_svm.decision_function(X_test_scaled)
+    df_resultats["score_anomalie"] = normaliser_scores(
+        scores_train_bruts, scores_test_bruts
+    )
+
+    if seuil is not None:
+        df_resultats = appliquer_seuil(
+            df_resultats,
+            seuil=seuil,
+            colonne_score="score_anomalie",
+            colonne_pred="prediction_ml",
+        )
+    else:
+        predictions_brutes = modele_svm.predict(X_test_scaled)
+        df_resultats["prediction_ml"] = np.where(predictions_brutes == -1, 1, 0)
 
     return df_resultats, modele_svm
 
 
-def comparer_hyperparametres_ocsvm(df_train, df_test, colonnes_features, colonne_verite):
+def comparer_hyperparametres_ocsvm(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+    colonnes_features: list[str],
+    colonne_verite: str = "anomalie_reelle",
+):
     """
     Teste différentes valeurs de 'nu' pour le One-Class SVM et affiche les performances.
     """
     valeurs_nu = [0.001, 0.01, 0.05, 0.1]
-    
+
     print("=== COMPARAISON DES HYPERPARAMÈTRES (One-Class SVM) ===")
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(df_train[colonnes_features])
-    X_test_scaled = scaler.transform(df_test[colonnes_features])
-
     for nu_val in valeurs_nu:
-        # On utilise une variante de ta fonction S7 qui accepte le paramètre nu
-        modele_svm = OneClassSVM(kernel='rbf', gamma='scale', nu=nu_val)
-        
-        modele_svm.fit(X_train_scaled)
-        predictions = modele_svm.predict(X_test_scaled)
-        
-        # Conversion -1/1 en 1/0
-        y_pred = np.where(predictions == -1, 1, 0)
-        y_vrai = df_test[colonne_verite]
-        
-        # Calcul rapide des Faux Positifs
-        tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
-        nb_jours = max(1, (df_test['timestamp'].max() - df_test['timestamp'].min()).days)
-        
-        print(f"Test avec nu={nu_val} -> F1-Score: {f1_score(y_vrai, y_pred, zero_division=0):.2f} | Faux Positifs/Jour: {fp/nb_jours:.1f}")
+        df_res, _ = executer_modele_ocsvm(
+            df_train, df_test, colonnes_features, nu=nu_val
+        )
+        metriques = evaluer_modele(
+            df_res,
+            colonne_verite_terrain=colonne_verite,
+            colonne_pred="prediction_ml",
+            nom_modele=f"One-Class SVM (nu={nu_val})",
+            verbose=False,
+        )
+        print(
+            f"Test avec nu={nu_val} -> F1-Score: {metriques['f1']:.2f} "
+            f"| Faux Positifs/Jour: {metriques['fp_per_day']:.1f}"
+        )
 
 
-
-
-def executer_modele_if(df_train, df_test, colonnes_features, contamination=0.01):
+def executer_modele_if(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+    colonnes_features: list[str],
+    contamination: float = 0.01,
+    seuil: Optional[float] = None,
+):
     """
-    Entraîne un modèle Isolation Forest sur les données normales
-    et prédit les anomalies sur le jeu de test.
+    Entraîne un modèle Isolation Forest sur les données normales, retourne des
+    scores normalisés dans [0, 1] et applique un seuil configurable si fourni.
     """
-    # 1. Initialisation du modèle
-    # n_estimators : nombre d'arbres dans la forêt (100 est un bon standard)
-    # contamination : % d'anomalies attendu (l'équivalent du 'nu' du SVM)
-    # random_state=42 : garantit que les résultats sont reproductibles à chaque lancement
-    modele_if = IsolationForest(n_estimators=100, contamination=contamination, random_state=42)
-
-    # 2. Entraînement uniquement sur les données normales
+    modele_if = IsolationForest(
+        n_estimators=100, contamination=contamination, random_state=42
+    )
     modele_if.fit(df_train[colonnes_features])
 
-    # 3. Prédictions sur le jeu de test
-    df_resultats = df_test.copy()
-    predictions_brutes = modele_if.predict(df_test[colonnes_features])
-    
-    # Même logique que le SVM : -1 devient 1 (Anomalie), 1 devient 0 (Normal)
-    df_resultats['prediction_ml'] = np.where(predictions_brutes == -1, 1, 0)
+    scores_train_bruts = -modele_if.decision_function(df_train[colonnes_features])
+    scores_test_bruts = -modele_if.decision_function(df_test[colonnes_features])
 
-    # 4. Score d'anomalie continu (inversé pour que plus le score est grand, plus c'est anormal)
-    df_resultats['score_anomalie'] = -modele_if.decision_function(df_test[colonnes_features])
+    df_resultats = df_test.copy()
+    df_resultats["score_anomalie"] = normaliser_scores(
+        scores_train_bruts, scores_test_bruts
+    )
+
+    if seuil is not None:
+        df_resultats = appliquer_seuil(
+            df_resultats,
+            seuil=seuil,
+            colonne_score="score_anomalie",
+            colonne_pred="prediction_ml",
+        )
+    else:
+        predictions_brutes = modele_if.predict(df_test[colonnes_features])
+        df_resultats["prediction_ml"] = np.where(predictions_brutes == -1, 1, 0)
 
     return df_resultats, modele_if
 
 
-
-
-
-def comparer_hyperparametres_if(df_train, df_test, colonnes_features, colonne_verite='anomalie_reelle'):
+def comparer_hyperparametres_if(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+    colonnes_features: list[str],
+    colonne_verite: str = "anomalie_reelle",
+):
     """
     Teste différentes valeurs de 'contamination' pour l'Isolation Forest.
     """
     valeurs_contamination = [0.001, 0.01, 0.05, 0.1]
-    
+
     print("=== COMPARAISON DES HYPERPARAMÈTRES (Isolation Forest) ===")
     for cont in valeurs_contamination:
-        df_res, _ = executer_modele_if(df_train, df_test, colonnes_features, contamination=cont)
-        
-        y_vrai = df_res[colonne_verite]
-        y_pred = df_res['prediction_ml']
-        
-        tn, fp, fn, tp = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
-        nb_jours = max(1, (df_res['timestamp'].max() - df_res['timestamp'].min()).days)
-        f1 = f1_score(y_vrai, y_pred, zero_division=0)
-        
-        print(f"Test avec contamination={cont} -> F1-Score: {f1:.2f} | Faux Positifs/Jour: {fp/nb_jours:.1f}")
+        df_res, _ = executer_modele_if(
+            df_train, df_test, colonnes_features, contamination=cont
+        )
+        metriques = evaluer_modele(
+            df_res,
+            colonne_verite_terrain=colonne_verite,
+            colonne_pred="prediction_ml",
+            nom_modele=f"Isolation Forest (contamination={cont})",
+            verbose=False,
+        )
+        print(
+            f"Test avec contamination={cont} -> F1-Score: {metriques['f1']:.2f} "
+            f"| Faux Positifs/Jour: {metriques['fp_per_day']:.1f}"
+        )
 
 
+def optimiser_seuil(
+    df_resultats: pd.DataFrame,
+    seuils: Optional[Iterable[float]] = None,
+    colonne_verite_terrain: str = "anomalie_reelle",
+    colonne_score: str = "score_anomalie",
+    colonne_pred: str = "prediction_ml",
+) -> dict:
+    """
+    Balaie plusieurs seuils de décision (par défaut 0.30 à 0.90 par pas de 0.05)
+    et retourne les métriques associées (F1, FP/jour, précision, rappel, délai)
+    ainsi que le meilleur seuil retenu.
+    """
+    if seuils is None:
+        grille = [round(0.30 + 0.05 * i, 2) for i in range(13)]
+    else:
+        grille = [round(float(s), 4) for s in seuils]
 
-def analyser_erreurs(df_resultats, colonne_verite='anomalie_reelle'):
+    if not grille:
+        raise ValueError("La liste des seuils à tester ne peut pas être vide.")
+
+    resultats = []
+    for s in grille:
+        df_seuil = appliquer_seuil(
+            df_resultats,
+            seuil=s,
+            colonne_score=colonne_score,
+            colonne_pred=colonne_pred,
+        )
+        metriques = evaluer_modele(
+            df_seuil,
+            colonne_verite_terrain=colonne_verite_terrain,
+            colonne_pred=colonne_pred,
+            nom_modele=f"Seuil {s:.2f}",
+            verbose=False,
+        )
+        entree = {
+            "seuil": s,
+            "precision": metriques["precision"],
+            "recall": metriques["recall"],
+            "f1": metriques["f1"],
+            "fp": metriques["fp"],
+            "fp_per_day": metriques["fp_per_day"],
+            "detection_delay": metriques["detection_delay"],
+            "detection_delay_min": metriques["detection_delay_min"],
+        }
+        resultats.append(entree)
+
+    # Maximise le F1-score, puis minimise les faux positifs par jour en cas d'égalité
+    meilleur = max(resultats, key=lambda r: (r["f1"], -r["fp_per_day"], r["seuil"]))
+    return {
+        "meilleur_seuil": meilleur["seuil"],
+        "meilleures_metriques": meilleur,
+        "resultats": resultats,
+    }
+
+
+def calculer_distribution_scores(
+    df_eval: pd.DataFrame,
+    colonne_score: str = "score_anomalie",
+    colonne_verite_terrain: str = "anomalie_reelle",
+    nb_bins: int = 10,
+) -> dict:
+    """
+    Construit la distribution des scores normaux vs anormaux sur [0, 1]
+    au format attendu par `GET /model/scores-distribution` de `dashboard.html`.
+    """
+    bornes = np.linspace(0.0, 1.0, nb_bins + 1)
+    labels = [f"{b:.1f}" for b in bornes[:-1]]
+
+    if df_eval.empty or colonne_score not in df_eval.columns:
+        return {
+            "bins": labels,
+            "normal": [0] * nb_bins,
+            "anormal": [0] * nb_bins,
+        }
+
+    scores = np.clip(df_eval[colonne_score].astype(float).to_numpy(), 0.0, 1.0)
+    verite = df_eval[colonne_verite_terrain].astype(int).to_numpy()
+
+    hist_normal, _ = np.histogram(scores[verite == 0], bins=bornes)
+    hist_anormal, _ = np.histogram(scores[verite == 1], bins=bornes)
+
+    return {
+        "bins": labels,
+        "normal": [int(v) for v in hist_normal],
+        "anormal": [int(v) for v in hist_anormal],
+    }
+
+
+def comparer_modeles(
+    df_fenetres: pd.DataFrame,
+    seuil: float = 0.5,
+    ratio_train: float = 0.7,
+    seed: int = 42,
+) -> dict:
+    """
+    Exécute le split chronologique puis évalue sur le même `df_test` les 3 approches :
+      - Baseline
+      - Isolation Forest
+      - One-Class SVM
+
+    Retourne un dictionnaire contenant la liste `metrics` (compatible `GET /model/metrics`)
+    et `scores_distribution` (compatible `GET /model/scores-distribution`).
+    """
+    df_train, df_test = separer_train_test(
+        df_fenetres, ratio_train=ratio_train, seed=seed
+    )
+    df_train_ml, df_test_ml, colonnes_features = preparer_features_ml(
+        df_train, df_test
+    )
+
+    # 1. Baseline
+    df_res_baseline = execute_Baseline(df_test)
+    metriques_baseline = evaluer_modele(
+        df_res_baseline,
+        colonne_verite_terrain="anomalie_reelle",
+        colonne_pred="prediction_baseline",
+        nom_modele="Baseline",
+        verbose=False,
+    )
+    dist_baseline = calculer_distribution_scores(
+        df_res_baseline,
+        colonne_score="score_anomalie_baseline",
+        colonne_verite_terrain="anomalie_reelle",
+    )
+
+    # 2. Isolation Forest
+    df_res_if, _ = executer_modele_if(
+        df_train_ml, df_test_ml, colonnes_features, seuil=seuil
+    )
+    metriques_if = evaluer_modele(
+        df_res_if,
+        colonne_verite_terrain="anomalie_reelle",
+        colonne_pred="prediction_ml",
+        nom_modele="Isolation Forest",
+        verbose=False,
+    )
+    dist_if = calculer_distribution_scores(
+        df_res_if,
+        colonne_score="score_anomalie",
+        colonne_verite_terrain="anomalie_reelle",
+    )
+
+    # 3. One-Class SVM
+    df_res_svm, _ = executer_modele_ocsvm(
+        df_train_ml, df_test_ml, colonnes_features, seuil=seuil
+    )
+    metriques_svm = evaluer_modele(
+        df_res_svm,
+        colonne_verite_terrain="anomalie_reelle",
+        colonne_pred="prediction_ml",
+        nom_modele="One-Class SVM",
+        verbose=False,
+    )
+    dist_svm = calculer_distribution_scores(
+        df_res_svm,
+        colonne_score="score_anomalie",
+        colonne_verite_terrain="anomalie_reelle",
+    )
+
+    return {
+        "metrics": [metriques_baseline, metriques_if, metriques_svm],
+        "scores_distribution": {
+            "Baseline": dist_baseline,
+            "Isolation Forest": dist_if,
+            "One-Class SVM": dist_svm,
+        },
+        "seuil": float(seuil),
+        "colonnes_features": colonnes_features,
+    }
+
+
+def analyser_erreurs(df_resultats, colonne_verite="anomalie_reelle"):
     """
     Isole les lignes où le modèle s'est trompé pour analyse métier.
     """
-    # FAUX POSITIFS : L'IA a crié au loup (prediction = 1), mais c'était normal (verite = 0)
-    faux_positifs = df_resultats[(df_resultats['prediction_ml'] == 1) & (df_resultats[colonne_verite] == 0)]
-    
-    # FAUX NÉGATIFS : L'IA a raté l'accident (prediction = 0), alors que c'était anormal (verite = 1)
-    faux_negatifs = df_resultats[(df_resultats['prediction_ml'] == 0) & (df_resultats[colonne_verite] == 1)]
-    
-    print(f"\nAnalyse des erreurs :")
+    faux_positifs = df_resultats[
+        (df_resultats["prediction_ml"] == 1) & (df_resultats[colonne_verite] == 0)
+    ]
+    faux_negatifs = df_resultats[
+        (df_resultats["prediction_ml"] == 0) & (df_resultats[colonne_verite] == 1)
+    ]
+
+    print("\nAnalyse des erreurs :")
     print(f"- Nombre de Faux Positifs à analyser : {len(faux_positifs)}")
     print(f"- Nombre de Faux Négatifs (Dangers ratés) : {len(faux_negatifs)}")
-    
-    # Retourne les tableaux pour que tu puisses les afficher (ex: print(faux_positifs.head()))
+
     return faux_positifs, faux_negatifs

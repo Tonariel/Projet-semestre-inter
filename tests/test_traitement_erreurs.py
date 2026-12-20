@@ -209,10 +209,11 @@ class ErreurSimulationTests(unittest.TestCase):
         types_detectes = set(df_eval["type_anomalie_baseline"].dropna().unique())
         self.assertEqual(types_detectes, set(SCENARIOS_BASELINE))
 
-        precision, rappel, f1, _ = evaluer_modele(df_eval)
-        self.assertGreaterEqual(rappel, 0.99)
-        self.assertGreaterEqual(precision, 0.90)
-        self.assertGreaterEqual(f1, 0.95)
+        metriques = evaluer_modele(df_eval, verbose=False)
+        self.assertGreaterEqual(metriques["recall"], 0.99)
+        self.assertGreaterEqual(metriques["precision"], 0.90)
+        self.assertGreaterEqual(metriques["f1"], 0.95)
+        self.assertIsNotNone(metriques["detection_delay_min"])
 
     def test_generer_anomalies_capteurs_bout_en_bout_sur_les_5_scenarios(self):
         df_vide = pd.DataFrame(columns=["capteur", "valeur"])
