@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal, Optional
 from fastapi import FastAPI, Depends, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from DB import (
@@ -13,6 +13,7 @@ from DB import (
     Proche,
     Alerte,
     Notification,
+    SessionLocal,
 )
 from gestion.alertes import (
     ANOMALIE_SEVERITE,
@@ -20,6 +21,7 @@ from gestion.alertes import (
     PersonneSurveilleeIntrouvable,
 )
 from gestion.notifications import SMTPEmailSender
+from simulateur import simulateur
 
 TypeAnomalieBaseline = Literal[
     "inactivite_prolongee",
@@ -80,6 +82,14 @@ class InjectionAnomaliePayload(BaseModel):
     personne_surveillee_id: Optional[int] = None
 
 
+class SimulationSpeedPayload(BaseModel):
+    speed: Literal[1, 5, 10, 60]
+
+
+class ModelThresholdPayload(BaseModel):
+    threshold: float = Field(ge=0.0, le=1.0)
+
+
 def formater_duree_minutes(minutes: Optional[int]) -> Optional[str]:
     if minutes is None or minutes <= 0:
         return None
@@ -99,6 +109,38 @@ def nom_complet(utilisateur: Optional[Utilisateur]) -> str:
     if not utilisateur:
         return ""
     return " ".join(part for part in (utilisateur.prenom, utilisateur.nom) if part)
+
+
+def creer_alerte_replay(
+    type_anomalie: str,
+    score_anomalie: float,
+    debut: datetime,
+    duree_estimee: str,
+    piece: Optional[str],
+) -> None:
+    """Crée une alerte SQLAlchemy lorsqu'un épisode est détecté par le replay."""
+    db = SessionLocal()
+    try:
+        personne = (
+            db.query(PersonneSurveillee)
+            .order_by(PersonneSurveillee.id.asc())
+            .first()
+        )
+        if personne is None:
+            return
+
+        GestionnaireAlertes(db, sender=create_email_sender()).creer_depuis_prediction(
+            personne_surveillee_id=personne.id,
+            type_anomalie=type_anomalie,
+            score_anomalie=score_anomalie,
+            debut=debut,
+            duree_estimee=duree_estimee,
+        )
+    finally:
+        db.close()
+
+
+simulateur.configurer_callback_alerte(creer_alerte_replay)
 
 
 @app.get("/health")
@@ -437,3 +479,60 @@ def lister_notifications(db: Session = Depends(get_db)):
         }
         for n in notifs
     ]
+
+
+@app.post("/simulation/start")
+def demarrer_simulation():
+    try:
+        return simulateur.demarrer()
+    except (FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Simulation indisponible : {exc}",
+        ) from exc
+
+
+@app.post("/simulation/pause")
+def mettre_en_pause_simulation():
+    return simulateur.pause()
+
+
+@app.post("/simulation/reset")
+def reinitialiser_simulation():
+    try:
+        return simulateur.reinitialiser()
+    except (FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Simulation indisponible : {exc}",
+        ) from exc
+
+
+@app.post("/simulation/speed")
+def changer_vitesse_simulation(payload: SimulationSpeedPayload):
+    return simulateur.changer_vitesse(payload.speed)
+
+
+@app.get("/realtime/state")
+def obtenir_etat_temps_reel():
+    return simulateur.etat()
+
+
+@app.get("/events")
+def obtenir_evenements_temps_reel():
+    return simulateur.evenements()
+
+
+@app.put("/model/threshold")
+def changer_seuil_modele(payload: ModelThresholdPayload):
+    return simulateur.changer_seuil(payload.threshold)
+
+
+@app.get("/model/metrics")
+def obtenir_metriques_modele():
+    return simulateur.metriques_modele()
+
+
+@app.get("/model/scores-distribution")
+def obtenir_distribution_scores():
+    return simulateur.distribution_scores()
