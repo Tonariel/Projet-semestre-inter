@@ -4,4 +4,6 @@ maison_intelligente.db
 
 Sources/__pycache__/
 
+.vs
+
 .vscode
