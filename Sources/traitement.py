@@ -1,8 +1,46 @@
-import pandas as pd
+import random
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+import pandas as pd
+
+from DB import Alerte, PersonneSurveillee
+
 CHEMIN_ARUBA = Path(__file__).resolve().parent.parent / "Data" / "aruba.txt"
+
+ERREURS_SIMULEES = {
+    # Ajoute une alerte moyenne quand aucune pièce Cuisine n'est dominante à midi.
+    "routine_repas_absente": {
+        "message": "Pas de pièce dominante Cuisine à midi.",
+        "severite": "moyen",
+        "duree_estimee": "N/A",
+    },
+    # Ajoute une alerte moyenne pour une activité nocturne excessive.
+    "activite_nocturne": {
+        "message": "Trop de capteurs actifs pendant la nuit.",
+        "severite": "moyen",
+        "duree_estimee": "N/A",
+    },
+    # Ajoute une alerte élevée pour quatre heures sans activité.
+    "inactivite_prolongee": {
+        "message": "Inactivité prolongée de 4 heures.",
+        "severite": "eleve",
+        "duree_estimee": "4 h",
+    },
+    # Ajoute une alerte élevée pour une sortie par la porte entre 1 h et 5 h.
+    "sortie_inhabituelle": {
+        "message": "Sortie inhabituelle par la porte entre 1 h et 5 h.",
+        "severite": "eleve",
+        "duree_estimee": "N/A",
+    },
+    # Ajoute une alerte faible lorsqu'une activité dépasse le niveau normal.
+    "activite_excessive": {
+        "message": "Activité excessive détectée.",
+        "severite": "faible",
+        "duree_estimee": "N/A",
+    },
+}
 
 MAPPING_CAPTEURS_aruba = {
     # Chambre principale
@@ -194,6 +232,79 @@ def informations_fenetres(
             )
 
     return resultats
+
+
+# La fonction crée volontairement des fausses alertes. Elle ne vérifie pas les données réelles des capteurs ni les informations provenant de informations_fenetres
+def erreur(
+    session,
+    personne_surveillee_id: int,
+    nombre_erreurs: Optional[int] = None,
+    debut: Optional[datetime] = None,
+    fin: Optional[datetime] = None,
+    rng: Optional[random.Random] = None,
+) -> list[Alerte]:
+    """Ajoute une ou plusieurs anomalies simulées à une personne surveillée."""
+    # Vérifie que la personne surveillée existe avant de créer les alertes.
+    personne = (
+        session.query(PersonneSurveillee)
+        .filter(PersonneSurveillee.id == personne_surveillee_id)
+        .first()
+    )
+    if personne is None:
+        raise ValueError(
+            f"Personne surveillée #{personne_surveillee_id} introuvable."
+        )
+
+    # Utilise une graine fournie pour obtenir des résultats reproductibles.
+    generateur = rng or random.Random()
+    fin = fin or datetime.now()
+    debut = debut or fin - timedelta(hours=24)
+    if fin < debut:
+        raise ValueError("La fin doit être postérieure au début.")
+
+    # Si aucun nombre n'est donné, choisit une quantité au hasard.
+    nombre_types = len(ERREURS_SIMULEES)
+    if nombre_erreurs is None:
+        nombre_erreurs = generateur.randint(1, nombre_types)
+    if not isinstance(nombre_erreurs, int) or isinstance(nombre_erreurs, bool):
+        raise TypeError("Le nombre d'erreurs doit être un entier.")
+    if not 1 <= nombre_erreurs <= nombre_types:
+        raise ValueError(
+            f"Le nombre d'erreurs doit être compris entre 1 et {nombre_types}."
+        )
+
+    # Sélectionne des types différents sans répétition.
+    types_selectionnes = generateur.sample(
+        list(ERREURS_SIMULEES), nombre_erreurs
+    )
+    duree = fin - debut
+    alertes = []
+
+    # Place chaque alerte à un moment aléatoire dans l'intervalle.
+    for type_anomalie in types_selectionnes:
+        # Récupère les informations propres à cette alerte sélectionnée.
+        details = ERREURS_SIMULEES[type_anomalie]
+        decalage = generateur.randint(0, int(duree.total_seconds()))
+        horodatage = debut + timedelta(seconds=decalage)
+        # Construit une ligne Alerte avec les champs attendus par DB.py.
+        alerte = Alerte(
+            personne_surveillee_id=personne_surveillee_id,
+            type_anomalie=type_anomalie,
+            severite=details["severite"],
+            score_anomalie=generateur.uniform(0.0, 1.0),
+            debut=horodatage,
+            duree_estimee=details["duree_estimee"],
+            statut="active",
+            message=details["message"],
+            horodatage=horodatage,
+        )
+        # Ajoute cette nouvelle ligne à la session SQLAlchemy.
+        session.add(alerte)
+        alertes.append(alerte)
+
+    # Enregistre toutes les alertes dans la base en une seule opération.
+    session.commit()
+    return alertes
 
 
 if __name__ == "__main__":
