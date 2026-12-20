@@ -1,19 +1,23 @@
 import enum
+import os
 from datetime import datetime
 from pathlib import Path
 from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, ForeignKey, Enum
 from sqlalchemy.orm import sessionmaker, declarative_base, relationship
+from sqlalchemy.pool import StaticPool
 
 # Pointe toujours vers maison_intelligente.db à la racine du projet
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "maison_intelligente.db"
 
-# check_same_thread=False est obligatoire pour utiliser SQLite avec FastAPI
-engine = create_engine(
-    f"sqlite:///{DB_PATH}",
-    connect_args={"check_same_thread": False},
-    echo=False,
-)
+DATABASE_URL = os.getenv("VIGIEHOME_DATABASE_URL", f"sqlite:///{DB_PATH}")
+engine_options = {}
+if DATABASE_URL.startswith("sqlite"):
+    engine_options["connect_args"] = {"check_same_thread": False}
+    if DATABASE_URL in {"sqlite://", "sqlite:///:memory:"}:
+        engine_options["poolclass"] = StaticPool
+
+engine = create_engine(DATABASE_URL, echo=False, **engine_options)
 
 Base = declarative_base()
 
@@ -69,6 +73,7 @@ class Proche(Base):
 
     utilisateur = relationship("Utilisateur")
     personne_surveillee = relationship("PersonneSurveillee", back_populates="proches")
+    notifications = relationship("Notification", back_populates="proche")
 
     courriel = Column(String, nullable=False)
     numero = Column(String)
@@ -106,6 +111,7 @@ class Notification(Base):
     horodatage = Column(DateTime, default=datetime.now)
 
     alerte = relationship("Alerte", back_populates="notifications")
+    proche = relationship("Proche", back_populates="notifications")
 
 
 # Crée les tables manquantes sans écraser les données existantes

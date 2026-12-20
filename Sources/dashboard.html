@@ -871,18 +871,29 @@ GET /model/metrics
       document.getElementById('modalBackdrop').classList.add('hidden');
     }
 
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      })[char]);
+    }
+
     function severityBadgeHtml(severity) {
       const s = (severity || '').toLowerCase();
+      const label = escapeHtml(severity ?? '—');
       if (s.includes('élev') || s.includes('elev')) {
-        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">${severity}</span>`;
+        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">${label}</span>`;
       }
       if (s.includes('moyen')) {
-        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">${severity}</span>`;
+        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">${label}</span>`;
       }
       if (s.includes('faible')) {
-        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30">${severity}</span>`;
+        return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/30">${label}</span>`;
       }
-      return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">${severity ?? '—'}</span>`;
+      return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">${label}</span>`;
     }
 
     /* ==================== GRAPHIQUES CHART.JS (VIDES PAR DÉFAUT) ==================== */
@@ -1087,6 +1098,8 @@ GET /model/metrics
       const sev = document.getElementById('filterSeverity').value;
       const stat = document.getElementById('filterStatus').value;
       const tbody = document.getElementById('alertsTableBody');
+      const severityLabels = { eleve: 'Élevé', moyen: 'Moyen', faible: 'Faible' };
+      const statusLabels = { active: 'Active', acquittee: 'Acquittée', faux_positif: 'Faux positif' };
 
       const activeCount = state.alerts.filter((a) => (a.status || '').toLowerCase() === 'active').length;
       document.getElementById('kpiActiveAlertsValue').textContent = activeCount;
@@ -1109,29 +1122,29 @@ GET /model/metrics
 
       tbody.innerHTML = filtered.map((a) => `
         <tr class="hover:bg-slate-800/50">
-          <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${a.timestamp ?? '—'}</td>
-          <td class="px-5 py-3 text-slate-200 font-medium">${a.personne ?? '—'}</td>
-          <td class="px-5 py-3 text-slate-200">${a.anomaly_type ?? '—'}</td>
-          <td class="px-5 py-3 font-mono text-slate-300">${a.start_time ?? '—'}</td>
-          <td class="px-5 py-3 text-slate-300">${a.duration ?? '—'}</td>
-          <td class="px-5 py-3">${severityBadgeHtml(a.severity)}</td>
-          <td class="px-5 py-3"><span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200">${a.status ?? '—'}</span></td>
+          <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${escapeHtml(a.horodatage ?? '—')}</td>
+          <td class="px-5 py-3 text-slate-200 font-medium">${escapeHtml(a.personne ?? '—')}</td>
+          <td class="px-5 py-3 text-slate-200">${escapeHtml(a.type_anomalie ?? '—')}</td>
+          <td class="px-5 py-3 font-mono text-slate-300">${escapeHtml(a.debut ?? '—')}</td>
+          <td class="px-5 py-3 text-slate-300">${escapeHtml(a.duree_estimee ?? '—')}</td>
+          <td class="px-5 py-3">${severityBadgeHtml(severityLabels[a.severite] ?? a.severite)}</td>
+          <td class="px-5 py-3"><span class="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200">${escapeHtml(statusLabels[a.statut] ?? a.statut ?? '—')}</span></td>
           <td class="px-5 py-3 text-right whitespace-nowrap space-x-1">
-            <button onclick="patchAlert('${a.id}', 'Acquittée')" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-semibold">Acquitter</button>
-            <button onclick="patchAlert('${a.id}', 'Faux positif')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Faux positif</button>
+            <button onclick="patchAlert('${a.id}', 'acquittee')" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-semibold">Acquitter</button>
+            <button onclick="patchAlert('${a.id}', 'faux_positif')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Faux positif</button>
             <button onclick="viewAlertMessage('${a.id}')" class="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-semibold">Voir message</button>
           </td>
         </tr>
       `).join('');
     }
 
-    window.patchAlert = async function (id, status) {
+    window.patchAlert = async function (id, statut) {
       try {
         await ApiClient.request(`/alerts/${encodeURIComponent(id)}`, {
           method: 'PATCH',
-          body: JSON.stringify({ status }),
+          body: JSON.stringify({ statut }),
         });
-        showToast(`Alerte #${id} mise à jour : ${status}`, 'success');
+        showToast(`Alerte #${id} mise à jour : ${statut}`, 'success');
         fetchAlerts(true);
       } catch (err) {
         showToast(`PATCH /alerts/${id} : ${err.message}`, 'error');
@@ -1141,7 +1154,7 @@ GET /model/metrics
     window.viewAlertMessage = function (id) {
       const item = state.alerts.find((a) => String(a.id) === String(id));
       openModal(`Message d'alerte #${id}`, `
-        <pre class="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs whitespace-pre-wrap text-slate-200">${item?.message ?? 'Aucun message fourni par l\'API.'}</pre>
+        <pre class="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs whitespace-pre-wrap text-slate-200">${escapeHtml(item?.message ?? 'Aucun message fourni par l\'API.')}</pre>
       `);
     };
 
@@ -1154,13 +1167,14 @@ GET /model/metrics
           tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center text-slate-500">Aucune notification à afficher</td></tr>`;
           return;
         }
+        const statusLabels = { envoyee: 'Envoyée', echec: 'Échec', en_attente: 'En attente' };
         tbody.innerHTML = list.map((n) => `
           <tr class="hover:bg-slate-800/50">
-            <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${n.timestamp ?? '—'}</td>
-            <td class="px-5 py-3 font-medium text-slate-200">${n.proche_aidant ?? '—'}</td>
-            <td class="px-5 py-3 text-cyan-300">${n.canal ?? '—'}</td>
-            <td class="px-5 py-3"><span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-200">${n.statut ?? '—'}</span></td>
-            <td class="px-5 py-3 text-slate-300 max-w-md truncate">${n.message ?? '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${escapeHtml(n.horodatage ?? '—')}</td>
+            <td class="px-5 py-3 font-medium text-slate-200">${escapeHtml(n.proche_aidant ?? '—')}</td>
+            <td class="px-5 py-3 text-cyan-300">${escapeHtml(n.canal ?? '—')}</td>
+            <td class="px-5 py-3"><span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-200">${escapeHtml(statusLabels[n.statut] ?? n.statut ?? '—')}</span></td>
+            <td class="px-5 py-3 text-slate-300 max-w-md truncate">${escapeHtml(n.message ?? '—')}</td>
           </tr>
         `).join('');
       } catch (err) {

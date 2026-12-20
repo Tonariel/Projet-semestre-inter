@@ -1,5 +1,6 @@
-from typing import Optional
-from fastapi import FastAPI, Depends, HTTPException
+from datetime import datetime
+from typing import Literal, Optional
+from fastapi import FastAPI, Depends, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -13,6 +14,8 @@ from DB import (
     Alerte,
     Notification,
 )
+from gestion.alertes import GestionnaireAlertes, PersonneSurveilleeIntrouvable
+from gestion.notifications import SMTPEmailSender
 
 app = FastAPI(title="VigieHome API")
 
@@ -40,7 +43,26 @@ class ProchePayload(BaseModel):
 
 
 class AlerteStatutPayload(BaseModel):
-    statut: str  # "acquittee" ou "faux_positif"
+    statut: Literal["acquittee", "faux_positif"]
+
+
+class AlerteCreationPayload(BaseModel):
+    personne_surveillee_id: int
+    type_anomalie: str
+    score_anomalie: float = 0.0
+    debut: Optional[datetime] = None
+    duree_estimee: Optional[str] = None
+    severite: Optional[Literal["faible", "moyen", "eleve"]] = None
+
+
+def create_email_sender():
+    return SMTPEmailSender()
+
+
+def nom_complet(utilisateur: Optional[Utilisateur]) -> str:
+    if not utilisateur:
+        return ""
+    return " ".join(part for part in (utilisateur.prenom, utilisateur.nom) if part)
 
 
 @app.get("/health")
@@ -233,6 +255,10 @@ def lister_alertes(db: Session = Depends(get_db)):
         {
             "id": a.id,
             "personne_surveillee_id": a.personne_surveillee_id,
+            "personne": nom_complet(
+                a.personne_surveillee.utilisateur if a.personne_surveillee else None
+            )
+            or f"Personne #{a.personne_surveillee_id}",
             "type_anomalie": a.type_anomalie,
             "severite": a.severite,
             "score_anomalie": a.score_anomalie,
@@ -244,6 +270,47 @@ def lister_alertes(db: Session = Depends(get_db)):
         }
         for a in alertes
     ]
+
+
+# Point d'entrée utilisé par le moteur pour transmettre une prédiction.
+@app.post("/alerts")
+def creer_alerte(
+    payload: AlerteCreationPayload,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    try:
+        resultat = GestionnaireAlertes(
+            db, sender=create_email_sender()
+        ).creer_depuis_prediction(
+            personne_surveillee_id=payload.personne_surveillee_id,
+            type_anomalie=payload.type_anomalie,
+            score_anomalie=payload.score_anomalie,
+            debut=payload.debut,
+            duree_estimee=payload.duree_estimee,
+            severite=payload.severite,
+        )
+    except PersonneSurveilleeIntrouvable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    alerte = resultat["alerte"]
+    response.status_code = 200 if resultat["doublon"] else 201
+    return {
+        "id": alerte.id,
+        "personne_surveillee_id": alerte.personne_surveillee_id,
+        "type_anomalie": alerte.type_anomalie,
+        "severite": alerte.severite,
+        "score_anomalie": alerte.score_anomalie,
+        "debut": alerte.debut.isoformat() if alerte.debut else None,
+        "duree_estimee": alerte.duree_estimee,
+        "statut": alerte.statut,
+        "message": alerte.message,
+        "horodatage": alerte.horodatage.isoformat() if alerte.horodatage else None,
+        "doublon": resultat["doublon"],
+        "notifications": resultat["notifications"],
+    }
 
 
 @app.patch("/alerts/{alerte_id}")
@@ -271,7 +338,12 @@ def lister_notifications(db: Session = Depends(get_db)):
             "proche_id": n.proche_id,
             "canal": n.canal,
             "destinataire": n.destinataire,
+            "proche_aidant": nom_complet(
+                n.proche.utilisateur if n.proche else None
+            )
+            or n.destinataire,
             "statut": n.statut,
+            "message": n.alerte.message if n.alerte else "",
             "horodatage": n.horodatage.isoformat() if n.horodatage else None,
         }
         for n in notifs
