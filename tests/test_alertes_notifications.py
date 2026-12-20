@@ -151,18 +151,52 @@ class AlertNotificationIntegrationTests(unittest.TestCase):
         self.assertEqual(session.query(Notification).count(), 1)
         session.close()
 
-    def test_severity_defaults_cover_medium_and_low_levels(self):
+    def test_severity_defaults_cover_all_five_baseline_scenarios(self):
+        sender = FakeEmailSender()
+        attendus = {
+            "inactivite_prolongee": "eleve",
+            "sortie_inhabituelle": "eleve",
+            "activite_nocturne": "moyen",
+            "routine_repas_absente": "moyen",
+            "activite_excessive": "faible",
+        }
+        with patch.object(api, "create_email_sender", return_value=sender):
+            for type_anomalie, severite_attendue in attendus.items():
+                payload = self.alert_payload()
+                payload["type_anomalie"] = type_anomalie
+                response = self.client.post("/alerts", json=payload)
+                self.assertEqual(response.status_code, 201, msg=type_anomalie)
+                self.assertEqual(
+                    response.json()["severite"], severite_attendue, msg=type_anomalie
+                )
+
+    def test_removed_scenario_sejour_inhabituel_is_rejected(self):
+        payload = self.alert_payload()
+        payload["type_anomalie"] = "sejour_inhabituel"
+        response = self.client.post("/alerts", json=payload)
+        self.assertEqual(response.status_code, 422)
+
+    def test_inject_endpoint_supports_baseline_scenarios_only(self):
         sender = FakeEmailSender()
         with patch.object(api, "create_email_sender", return_value=sender):
-            medium_payload = self.alert_payload()
-            medium_payload["type_anomalie"] = "routine_repas_absente"
-            low_payload = self.alert_payload()
-            low_payload["type_anomalie"] = "activite_excessive"
-            medium = self.client.post("/alerts", json=medium_payload)
-            low = self.client.post("/alerts", json=low_payload)
+            ok_resp = self.client.post(
+                "/anomalies/inject",
+                json={
+                    "anomaly_type": "sortie_inhabituelle",
+                    "duration": 90,
+                    "room": "Porte_Entree",
+                },
+            )
+            bad_resp = self.client.post(
+                "/anomalies/inject",
+                json={"anomaly_type": "sejour_inhabituel"},
+            )
 
-        self.assertEqual(medium.json()["severite"], "moyen")
-        self.assertEqual(low.json()["severite"], "faible")
+        self.assertEqual(ok_resp.status_code, 201)
+        self.assertEqual(ok_resp.json()["type_anomalie"], "sortie_inhabituelle")
+        self.assertEqual(ok_resp.json()["severite"], "eleve")
+        self.assertEqual(ok_resp.json()["duree_estimee"], "1 h 30")
+        self.assertEqual(bad_resp.status_code, 422)
 
     def test_delivery_failure_is_reported_and_saved(self):
         sender = FakeEmailSender(NotificationDeliveryError("SMTP indisponible"))

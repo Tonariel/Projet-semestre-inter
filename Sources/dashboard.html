@@ -224,11 +224,10 @@
               <label for="injectScenario" class="block text-xs font-semibold text-slate-400 mb-1">Scénario d'anomalie</label>
               <select id="injectScenario" class="w-full bg-slate-950 border border-slate-700 text-slate-100 text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-cyan-500">
                 <option value="inactivite_prolongee">Inactivité prolongée</option>
-                <option value="sejour_inhabituel">Séjour inhabituel dans une pièce</option>
                 <option value="activite_nocturne">Activité nocturne</option>
                 <option value="sortie_inhabituelle">Sortie inhabituelle</option>
-                <option value="routine_repas_absente">Routine de repas absente</option>
                 <option value="activite_excessive">Activité excessive</option>
+                <option value="routine_repas_absente">Routine de repas absente</option>
               </select>
             </div>
             <div class="lg:col-span-2">
@@ -239,15 +238,13 @@
               <label for="injectRoom" class="block text-xs font-semibold text-slate-400 mb-1">Pièce (optionnel)</label>
               <select id="injectRoom" class="w-full bg-slate-950 border border-slate-700 text-slate-100 text-xs rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-cyan-500">
                 <option value="">Automatique / Défaut</option>
-                <option value="Chambre 1">Chambre 1</option>
-                <option value="Chambre 2">Chambre 2</option>
-                <option value="Salle de bain 1">Salle de bain 1</option>
-                <option value="Salle de bain 2">Salle de bain 2</option>
+                <option value="Chambre">Chambre</option>
+                <option value="Salle_de_bain">Salle de bain</option>
                 <option value="Salon">Salon</option>
                 <option value="Cuisine">Cuisine</option>
-                <option value="Salle à manger">Salle à manger</option>
-                <option value="Bureau">Bureau</option>
-                <option value="Porte d'entrée">Porte d'entrée</option>
+                <option value="Couloir">Couloir</option>
+                <option value="Porte_Entree">Porte d'entrée</option>
+                <option value="Porte_Arriere">Porte arrière</option>
               </select>
             </div>
             <div class="lg:col-span-2">
@@ -426,15 +423,15 @@
             <div class="flex flex-wrap items-center gap-2">
               <select id="filterSeverity" class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-medium rounded-xl px-3 py-2">
                 <option value="all">Sévérité : Toutes</option>
-                <option value="Élevé">Élevé</option>
-                <option value="Moyen">Moyen</option>
-                <option value="Faible">Faible</option>
+                <option value="eleve">Élevé</option>
+                <option value="moyen">Moyen</option>
+                <option value="faible">Faible</option>
               </select>
               <select id="filterStatus" class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-medium rounded-xl px-3 py-2">
                 <option value="all">Statut : Toutes</option>
-                <option value="Active">Active</option>
-                <option value="Acquittée">Acquittée</option>
-                <option value="Faux positif">Faux positif</option>
+                <option value="active">Active</option>
+                <option value="acquittee">Acquittée</option>
+                <option value="faux_positif">Faux positif</option>
               </select>
             </div>
           </div>
@@ -670,9 +667,9 @@ POST /simulation/speed
 
 POST /anomalies/inject
 <- {
-  "anomaly_type": "inactivite_prolongee" | "sejour_inhabituel" | "activite_nocturne" | "sortie_inhabituelle" | "routine_repas_absente" | "activite_excessive",
+  "anomaly_type": "inactivite_prolongee" | "activite_nocturne" | "sortie_inhabituelle" | "activite_excessive" | "routine_repas_absente",
   "duration": 180,
-  "room": "Salle de bain 1"
+  "room": "Porte_Entree"
 }
 
 GET  /realtime/state
@@ -1100,8 +1097,15 @@ GET /model/metrics
       const tbody = document.getElementById('alertsTableBody');
       const severityLabels = { eleve: 'Élevé', moyen: 'Moyen', faible: 'Faible' };
       const statusLabels = { active: 'Active', acquittee: 'Acquittée', faux_positif: 'Faux positif' };
+      const anomalyLabels = {
+        inactivite_prolongee: 'Inactivité prolongée',
+        activite_nocturne: 'Activité nocturne',
+        sortie_inhabituelle: 'Sortie inhabituelle',
+        activite_excessive: 'Activité excessive',
+        routine_repas_absente: 'Routine de repas absente',
+      };
 
-      const activeCount = state.alerts.filter((a) => (a.status || '').toLowerCase() === 'active').length;
+      const activeCount = state.alerts.filter((a) => (a.statut || a.status || '').toLowerCase() === 'active').length;
       document.getElementById('kpiActiveAlertsValue').textContent = activeCount;
       const navBadge = document.getElementById('navAlertBadge');
       navBadge.textContent = activeCount;
@@ -1110,8 +1114,10 @@ GET /model/metrics
         : 'px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-800 text-slate-400';
 
       const filtered = state.alerts.filter((a) => {
-        const okSev = sev === 'all' || a.severity === sev;
-        const okStat = stat === 'all' || a.status === stat;
+        const currentSev = a.severite ?? a.severity;
+        const currentStat = a.statut ?? a.status;
+        const okSev = sev === 'all' || currentSev === sev;
+        const okStat = stat === 'all' || currentStat === stat;
         return okSev && okStat;
       });
 
@@ -1124,7 +1130,7 @@ GET /model/metrics
         <tr class="hover:bg-slate-800/50">
           <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${escapeHtml(a.horodatage ?? '—')}</td>
           <td class="px-5 py-3 text-slate-200 font-medium">${escapeHtml(a.personne ?? '—')}</td>
-          <td class="px-5 py-3 text-slate-200">${escapeHtml(a.type_anomalie ?? '—')}</td>
+          <td class="px-5 py-3 text-slate-200">${escapeHtml(anomalyLabels[a.type_anomalie] ?? a.type_anomalie ?? '—')}</td>
           <td class="px-5 py-3 font-mono text-slate-300">${escapeHtml(a.debut ?? '—')}</td>
           <td class="px-5 py-3 text-slate-300">${escapeHtml(a.duree_estimee ?? '—')}</td>
           <td class="px-5 py-3">${severityBadgeHtml(severityLabels[a.severite] ?? a.severite)}</td>
@@ -1302,14 +1308,15 @@ GET /model/metrics
         return;
       }
       tbody.innerHTML = state.proches.map((c) => {
-        const linked = state.personnes.find((p) => String(p.id) === String(c.personne_id));
-        const personLabel = linked ? `${linked.nom} ${linked.prenom}` : (c.personne_id ?? '—');
+        const personId = c.personne_surveillee_id ?? c.personne_id;
+        const linked = state.personnes.find((p) => String(p.id) === String(personId));
+        const personLabel = linked ? `${linked.nom} ${linked.prenom}` : (personId ?? '—');
         return `
           <tr class="hover:bg-slate-800/50">
             <td class="px-5 py-3 font-semibold text-white">${c.nom ?? ''} ${c.prenom ?? ''}</td>
             <td class="px-5 py-3 text-slate-300">${personLabel}</td>
             <td class="px-5 py-3 font-mono text-slate-300">${c.courriel ?? c.email ?? '—'}</td>
-            <td class="px-5 py-3 font-mono text-slate-300">${c.telephone ?? '—'}</td>
+            <td class="px-5 py-3 font-mono text-slate-300">${c.numero ?? c.telephone ?? '—'}</td>
             <td class="px-5 py-3 text-cyan-300 uppercase">${c.type_notification ?? '—'}</td>
             <td class="px-5 py-3 font-mono text-slate-200">${c.priorite ?? '—'}</td>
             <td class="px-5 py-3 text-right whitespace-nowrap space-x-1">
@@ -1323,8 +1330,9 @@ GET /model/metrics
 
     window.openProcheModal = function (editId = null) {
       const c = editId ? state.proches.find((x) => String(x.id) === String(editId)) : null;
+      const currentPersonId = c ? (c.personne_surveillee_id ?? c.personne_id) : null;
       const personOptions = state.personnes.length
-        ? state.personnes.map((p) => `<option value="${p.id}" ${c && String(c.personne_id) === String(p.id) ? 'selected' : ''}>${p.nom} ${p.prenom}</option>`).join('')
+        ? state.personnes.map((p) => `<option value="${p.id}" ${currentPersonId !== null && String(currentPersonId) === String(p.id) ? 'selected' : ''}>${p.nom} ${p.prenom}</option>`).join('')
         : `<option value="">Aucune personne chargée</option>`;
 
       openModal(c ? 'Modifier le proche aidant' : 'Ajouter un proche aidant', `
@@ -1341,7 +1349,7 @@ GET /model/metrics
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-400 mb-1">Personne associée</label>
-            <select name="personne_id" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">${personOptions}</select>
+            <select name="personne_surveillee_id" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">${personOptions}</select>
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div>
@@ -1350,7 +1358,7 @@ GET /model/metrics
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-400 mb-1">Téléphone</label>
-              <input name="telephone" value="${c?.telephone ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+              <input name="numero" value="${c?.numero ?? c?.telephone ?? ''}" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
             </div>
           </div>
           <div class="grid grid-cols-2 gap-3">
@@ -1384,9 +1392,9 @@ GET /model/metrics
         const payload = {
           nom: fd.get('nom'),
           prenom: fd.get('prenom'),
-          personne_id: fd.get('personne_id') || null,
+          personne_surveillee_id: fd.get('personne_surveillee_id') ? Number(fd.get('personne_surveillee_id')) : null,
           courriel: fd.get('courriel'),
-          telephone: fd.get('telephone'),
+          numero: fd.get('numero'),
           type_notification: fd.get('type_notification'),
           priorite: Number(fd.get('priorite')),
         };

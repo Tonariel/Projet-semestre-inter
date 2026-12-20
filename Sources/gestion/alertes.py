@@ -7,24 +7,25 @@ from gestion.notifications import GestionnaireNotifications
 
 SEVERITES = {"faible", "moyen", "eleve"}
 
+# Scénarios retenus (alignés sur execute_Baseline dans Sources/ML.py).
 # Les règles par défaut peuvent être remplacées par une sévérité explicite.
 ANOMALIE_SEVERITE = {
     "inactivite_prolongee": "eleve",
     "sortie_inhabituelle": "eleve",
-    "routine_repas_absente": "moyen",
     "activite_nocturne": "moyen",
-    "sejour_inhabituel": "moyen",
+    "routine_repas_absente": "moyen",
     "activite_excessive": "faible",
 }
 
 ANOMALIE_LIBELLES = {
     "inactivite_prolongee": "inactivité prolongée",
-    "sejour_inhabituel": "séjour inhabituel dans une pièce",
     "activite_nocturne": "activité nocturne",
     "sortie_inhabituelle": "sortie inhabituelle",
     "routine_repas_absente": "routine de repas absente",
     "activite_excessive": "activité excessive",
 }
+
+TYPES_ANOMALIES = frozenset(ANOMALIE_SEVERITE.keys())
 
 
 class PersonneSurveilleeIntrouvable(LookupError):
@@ -64,8 +65,15 @@ class GestionnaireAlertes:
                 f"Personne surveillée #{personne_surveillee_id} introuvable."
             )
 
+        if type_anomalie not in ANOMALIE_SEVERITE:
+            autorises = ", ".join(sorted(ANOMALIE_SEVERITE))
+            raise ValueError(
+                f"Type d'anomalie non pris en charge : '{type_anomalie}'. "
+                f"Scénarios retenus (baseline) : {autorises}."
+            )
+
         # Une sévérité fournie remplace la valeur par défaut propre à l'anomalie.
-        niveau = (severite or ANOMALIE_SEVERITE.get(type_anomalie, "moyen")).lower()
+        niveau = (severite or ANOMALIE_SEVERITE[type_anomalie]).lower()
         if niveau not in SEVERITES:
             raise ValueError(
                 "La sévérité doit être 'faible', 'moyen' ou 'eleve'."
@@ -97,12 +105,12 @@ class GestionnaireAlertes:
             )
             if part
         ) or f"personne #{personne.id}"
-        libelle = ANOMALIE_LIBELLES.get(
-            type_anomalie, type_anomalie.replace("_", " ")
-        )
+        debut_effectif = debut or datetime.now()
+        libelle = ANOMALIE_LIBELLES[type_anomalie]
         # Le même message est conservé dans l'historique et envoyé par courriel.
         message = (
             f"VigieHome a détecté l'anomalie « {libelle} » pour {nom_personne}. "
+            f"Début : {debut_effectif.strftime('%H h %M')}. "
             f"Sévérité : {niveau}."
         )
         if duree_estimee:
@@ -113,7 +121,7 @@ class GestionnaireAlertes:
             type_anomalie=type_anomalie,
             severite=niveau,
             score_anomalie=score_anomalie,
-            debut=debut or datetime.now(),
+            debut=debut_effectif,
             duree_estimee=duree_estimee or "N/A",
             statut="active",
             message=message,

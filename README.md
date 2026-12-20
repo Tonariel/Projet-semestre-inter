@@ -8,11 +8,24 @@ Le moteur qui produit une prédiction peut la transmettre à `POST /alerts` avec
 surveillée, puis notifie ses proches. Une alerte active du même type pour la
 même personne n'est pas recréée et ne déclenche pas de nouvel envoi.
 
+Les 5 scénarios d'anomalies retenus sont ceux de la baseline (`Sources/ML.py`) :
+`inactivite_prolongee`, `activite_nocturne`, `sortie_inhabituelle`,
+`activite_excessive` et `routine_repas_absente`.
+
 Les sévérités par défaut sont définies dans `Sources/gestion/alertes.py` :
-inactivité prolongée et sortie inhabituelle sont élevées, routine de repas
-absente, activité nocturne et séjour inhabituel sont moyennes, et activité
-excessive est faible. La sévérité peut être fournie explicitement à l'API
-(`faible`, `moyen` ou `eleve`).
+inactivité prolongée et sortie inhabituelle sont élevées (`eleve`), routine de
+repas absente et activité nocturne sont moyennes (`moyen`), et activité
+excessive est faible (`faible`). La sévérité peut être fournie explicitement à
+l'API (`faible`, `moyen` ou `eleve`).
+
+## Pipeline complet (Baseline -> Alertes)
+
+`Sources/main.py` relie le prétraitement (`Sources/traitement.py`), la détection
+baseline (`Sources/ML.py`) et la création d'alertes (`Sources/gestion/alertes.py`) :
+
+```powershell
+python Sources/main.py --personne-id 1
+```
 
 L'envoi par courriel utilise SMTP. Configurez ces variables d'environnement
 sans enregistrer les identifiants dans le dépôt :

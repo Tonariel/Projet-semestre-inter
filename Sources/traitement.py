@@ -101,10 +101,48 @@ def charger_donnees(chemin: Path = CHEMIN_ARUBA) -> pd.DataFrame:
     return df
 
 
-def informations_fenetres(
+CAPTEURS_TEMPERATURE = frozenset({"T001", "T002", "T003", "T004", "T005"})
+
+
+def est_capteur_temperature(capteur: object) -> bool:
+    if not isinstance(capteur, str):
+        return False
+    return capteur in CAPTEURS_TEMPERATURE or capteur.startswith("T")
+
+
+def salle_du_capteur(capteur: object) -> Optional[str]:
+    if not isinstance(capteur, str) or est_capteur_temperature(capteur):
+        return None
+    salle = MAPPING_CAPTEURS_aruba.get(capteur)
+    if salle == "Temperature":
+        return None
+    return salle
+
+
+def construire_dataframe_fenetres(
     dataframe: pd.DataFrame,
-    duree_frame: pd.Timedelta,
-) -> list[tuple[float, int, Optional[str], float]]:
+    duree_frame: pd.Timedelta = pd.Timedelta(minutes=30),
+) -> pd.DataFrame:
+    """
+    Agrège le flux brut CASAS Aruba en fenêtres temporelles continues compatibles
+    avec execute_Baseline() dans Sources/ML.py.
+
+    Colonnes retournées :
+      - timestamp : datetime64 (début de la fenêtre)
+      - niveau_activite : int (nombre d'activations hors température dans la fenêtre)
+      - nb_capteurs_actifs : int (nombre de capteurs distincts hors température)
+      - piece_dominante : str (nom de pièce du mapping Aruba, ou 'Inactif')
+      - inactivite : float (durée cumulée sans activité en secondes)
+      - duree_fenetre : float (durée de la fenêtre en secondes)
+    """
+    colonnes = [
+        "timestamp",
+        "niveau_activite",
+        "nb_capteurs_actifs",
+        "piece_dominante",
+        "inactivite",
+        "duree_fenetre",
+    ]
     if not isinstance(dataframe.index, pd.DatetimeIndex):
         raise ValueError("Le DataFrame doit avoir un DatetimeIndex.")
 
@@ -113,49 +151,52 @@ def informations_fenetres(
         raise ValueError("La durée d'une fenêtre doit être positive.")
 
     if dataframe.empty:
-        return []
+        return pd.DataFrame(columns=colonnes)
 
     dataframe = dataframe.sort_index()
     debut = dataframe.index.min().normalize()
-    resultats = []
-    capteurs_actifs = {}
-    intervalles = []
+    fin_max = dataframe.index.max()
+    premiere_fenetre = debut + ((dataframe.index.min() - debut) // duree) * duree
+    derniere_fenetre = debut + ((fin_max - debut) // duree) * duree
+    grille_fenetres = pd.date_range(start=premiere_fenetre, end=derniere_fenetre, freq=duree)
 
-    def salle_du_capteur(capteur: str) -> Optional[str]:
-        if capteur.endswith(("D001", "D002")):
-            return "Dehors"
-        return MAPPING_CAPTEURS_aruba.get(capteur)
+    # Calcul des intervalles d'activation pour déterminer la pièce dominante
+    capteurs_actifs: dict[str, pd.Timestamp] = {}
+    intervalles: list[tuple[pd.Timestamp, pd.Timestamp, str]] = []
+    evenements_par_fenetre: dict[pd.Timestamp, list[tuple[pd.Timestamp, str, str, Optional[str]]]] = {}
 
     for timestamp, capteur, valeur in dataframe[["capteur", "valeur"]].itertuples(
         index=True, name=None
     ):
-        valeur = str(valeur).strip().upper()
-        if not isinstance(capteur, str):
+        if not isinstance(capteur, str) or est_capteur_temperature(capteur):
             continue
 
-        if valeur.startswith(("ON", "OPEN")):
+        valeur_norm = str(valeur).strip().upper()
+        salle = salle_du_capteur(capteur)
+        debut_fenetre = debut + ((timestamp - debut) // duree) * duree
+        evenements_par_fenetre.setdefault(debut_fenetre, []).append(
+            (timestamp, capteur, valeur_norm, salle)
+        )
+
+        if valeur_norm.startswith(("ON", "OPEN")):
             capteurs_actifs.setdefault(capteur, timestamp)
-        elif valeur.startswith(("OFF", "CLOSE")):
-            debut_capteur = capteurs_actifs.pop(
-                capteur,
-                debut + ((timestamp - debut) // duree) * duree,
-            )
-            salle = salle_du_capteur(capteur)
+        elif valeur_norm.startswith(("OFF", "CLOSE")):
+            debut_capteur = capteurs_actifs.pop(capteur, debut_fenetre)
             if salle is not None and timestamp > debut_capteur:
                 intervalles.append((debut_capteur, timestamp, salle))
 
-    fin_derniere_fenetre = (
-        debut + ((dataframe.index.max() - debut) // duree + 1) * duree
-    )
+    # Ferme les capteurs restés ouverts uniquement jusqu'à la fin de leur fenêtre
+    # afin de ne pas masquer une inactivité prolongée dans les fenêtres suivantes.
     for capteur, debut_capteur in capteurs_actifs.items():
         salle = salle_du_capteur(capteur)
         if salle is not None:
-            intervalles.append((debut_capteur, fin_derniere_fenetre, salle))
+            fin_fenetre_capteur = debut + ((debut_capteur - debut) // duree + 1) * duree
+            if fin_fenetre_capteur > debut_capteur:
+                intervalles.append((debut_capteur, fin_fenetre_capteur, salle))
 
-    durees_fenetres = {}
+    durees_fenetres: dict[pd.Timestamp, dict[str, pd.Timedelta]] = {}
     for debut_intervalle, fin_intervalle, salle in intervalles:
         debut_fenetre = debut + ((debut_intervalle - debut) // duree) * duree
-
         while debut_fenetre < fin_intervalle:
             fin_fenetre = debut_fenetre + duree
             debut_chevauchement = max(debut_intervalle, debut_fenetre)
@@ -164,36 +205,101 @@ def informations_fenetres(
                 durees_par_salle = durees_fenetres.setdefault(debut_fenetre, {})
                 durees_par_salle[salle] = (
                     durees_par_salle.get(salle, pd.Timedelta(0))
-                    + fin_chevauchement
-                    - debut_chevauchement
+                    + (fin_chevauchement - debut_chevauchement)
                 )
             debut_fenetre = fin_fenetre
 
-    for debut_fenetre, fenetre in dataframe.groupby(
-        pd.Grouper(freq=duree, origin=debut)
-    ):
-        if not fenetre.empty:
-            durees_par_salle = durees_fenetres.get(debut_fenetre, {})
-            salle_dominante = (
-                max(durees_par_salle, key=durees_par_salle.get)
-                if durees_par_salle
-                else None
-            )
-            resultats.append(
-                (
-                    fenetre.index[0].value / 1_000_000_000,
-                    fenetre.loc[
-                        ~fenetre["capteur"].isin(
-                            ["T001", "T002", "T003", "T004", "T005"]
-                        ),
-                        "capteur",
-                    ].nunique(),
-                    salle_dominante,
-                    duree.total_seconds(),
-                )
-            )
+    lignes = []
+    duree_sec = duree.total_seconds()
+    dernier_ts_activite = premiere_fenetre
 
-    return resultats
+    for debut_fenetre in grille_fenetres:
+        fin_fenetre = debut_fenetre + duree
+        evenements = evenements_par_fenetre.get(debut_fenetre, [])
+
+        if not evenements:
+            inactivite_sec = max(0.0, (fin_fenetre - dernier_ts_activite).total_seconds())
+            lignes.append(
+                {
+                    "timestamp": debut_fenetre,
+                    "niveau_activite": 0,
+                    "nb_capteurs_actifs": 0,
+                    "piece_dominante": "Inactif",
+                    "inactivite": inactivite_sec,
+                    "duree_fenetre": duree_sec,
+                }
+            )
+            continue
+
+        activations = [
+            ev for ev in evenements if ev[2].startswith(("ON", "OPEN"))
+        ]
+        niveau_activite = len(activations) if activations else len(evenements)
+        nb_capteurs_actifs = len({ev[1] for ev in evenements})
+        dernier_ts_activite = evenements[-1][0]
+
+        # Priorité à Porte_Entree en cas d'ouverture nocturne (1h-5h) pour
+        # garantir la détection du scénario baseline sortie_inhabituelle.
+        porte_entree_ouverte_nuit = (
+            1 <= debut_fenetre.hour <= 5
+            and any(
+                ev[3] == "Porte_Entree" and ev[2].startswith("OPEN")
+                for ev in evenements
+            )
+        )
+
+        if porte_entree_ouverte_nuit:
+            piece_dominante = "Porte_Entree"
+        else:
+            durees_par_salle = durees_fenetres.get(debut_fenetre, {})
+            if durees_par_salle:
+                piece_dominante = max(durees_par_salle, key=durees_par_salle.get)
+            else:
+                compteur_salles: dict[str, int] = {}
+                for _, _, _, salle in evenements:
+                    if salle is not None:
+                        compteur_salles[salle] = compteur_salles.get(salle, 0) + 1
+                piece_dominante = (
+                    max(compteur_salles, key=compteur_salles.get)
+                    if compteur_salles
+                    else "Inactif"
+                )
+
+        lignes.append(
+            {
+                "timestamp": debut_fenetre,
+                "niveau_activite": niveau_activite,
+                "nb_capteurs_actifs": nb_capteurs_actifs,
+                "piece_dominante": piece_dominante,
+                "inactivite": 0.0,
+                "duree_fenetre": duree_sec,
+            }
+        )
+
+    return pd.DataFrame(lignes, columns=colonnes)
+
+
+def informations_fenetres(
+    dataframe: pd.DataFrame,
+    duree_frame: pd.Timedelta,
+) -> list[tuple[float, int, Optional[str], float]]:
+    """
+    Interface historique conservée pour compatibilité : retourne une liste de tuples
+    (timestamp_unix, nb_capteurs_actifs, piece_dominante, duree_fenetre).
+    """
+    df_fenetres = construire_dataframe_fenetres(dataframe, duree_frame)
+    if df_fenetres.empty:
+        return []
+
+    return [
+        (
+            row.timestamp.value / 1_000_000_000,
+            int(row.nb_capteurs_actifs),
+            None if row.piece_dominante == "Inactif" else row.piece_dominante,
+            float(row.duree_fenetre),
+        )
+        for row in df_fenetres.itertuples(index=False)
+    ]
 
 
 if __name__ == "__main__":

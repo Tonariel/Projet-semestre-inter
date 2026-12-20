@@ -14,8 +14,26 @@ from DB import (
     Alerte,
     Notification,
 )
-from gestion.alertes import GestionnaireAlertes, PersonneSurveilleeIntrouvable
+from gestion.alertes import (
+    ANOMALIE_SEVERITE,
+    GestionnaireAlertes,
+    PersonneSurveilleeIntrouvable,
+)
 from gestion.notifications import SMTPEmailSender
+
+TypeAnomalieBaseline = Literal[
+    "inactivite_prolongee",
+    "activite_nocturne",
+    "sortie_inhabituelle",
+    "activite_excessive",
+    "routine_repas_absente",
+]
+
+SCORE_INJECTION_PAR_SEVERITE = {
+    "eleve": 0.92,
+    "moyen": 0.78,
+    "faible": 0.65,
+}
 
 app = FastAPI(title="VigieHome API")
 
@@ -48,11 +66,29 @@ class AlerteStatutPayload(BaseModel):
 
 class AlerteCreationPayload(BaseModel):
     personne_surveillee_id: int
-    type_anomalie: str
+    type_anomalie: TypeAnomalieBaseline
     score_anomalie: float = 0.0
     debut: Optional[datetime] = None
     duree_estimee: Optional[str] = None
     severite: Optional[Literal["faible", "moyen", "eleve"]] = None
+
+
+class InjectionAnomaliePayload(BaseModel):
+    anomaly_type: TypeAnomalieBaseline
+    duration: Optional[int] = None
+    room: Optional[str] = None
+    personne_surveillee_id: Optional[int] = None
+
+
+def formater_duree_minutes(minutes: Optional[int]) -> Optional[str]:
+    if minutes is None or minutes <= 0:
+        return None
+    heures, reste = divmod(minutes, 60)
+    if heures and reste:
+        return f"{heures} h {reste:02d}"
+    if heures:
+        return f"{heures} h"
+    return f"{reste} min"
 
 
 def create_email_sender():
@@ -305,6 +341,59 @@ def creer_alerte(
         "score_anomalie": alerte.score_anomalie,
         "debut": alerte.debut.isoformat() if alerte.debut else None,
         "duree_estimee": alerte.duree_estimee,
+        "statut": alerte.statut,
+        "message": alerte.message,
+        "horodatage": alerte.horodatage.isoformat() if alerte.horodatage else None,
+        "doublon": resultat["doublon"],
+        "notifications": resultat["notifications"],
+    }
+
+
+@app.post("/anomalies/inject")
+def injecter_anomalie(
+    payload: InjectionAnomaliePayload,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    personne_id = payload.personne_surveillee_id
+    if personne_id is None:
+        premiere_personne = db.query(PersonneSurveillee).order_by(PersonneSurveillee.id.asc()).first()
+        if premiere_personne is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Aucune personne surveillée enregistrée pour recevoir l'anomalie injectée.",
+            )
+        personne_id = premiere_personne.id
+
+    severite_defaut = ANOMALIE_SEVERITE[payload.anomaly_type]
+    score = SCORE_INJECTION_PAR_SEVERITE.get(severite_defaut, 0.75)
+
+    try:
+        resultat = GestionnaireAlertes(
+            db, sender=create_email_sender()
+        ).creer_depuis_prediction(
+            personne_surveillee_id=personne_id,
+            type_anomalie=payload.anomaly_type,
+            score_anomalie=score,
+            debut=datetime.now(),
+            duree_estimee=formater_duree_minutes(payload.duration),
+        )
+    except PersonneSurveilleeIntrouvable as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    alerte = resultat["alerte"]
+    response.status_code = 200 if resultat["doublon"] else 201
+    return {
+        "id": alerte.id,
+        "personne_surveillee_id": alerte.personne_surveillee_id,
+        "type_anomalie": alerte.type_anomalie,
+        "severite": alerte.severite,
+        "score_anomalie": alerte.score_anomalie,
+        "debut": alerte.debut.isoformat() if alerte.debut else None,
+        "duree_estimee": alerte.duree_estimee,
+        "room": payload.room,
         "statut": alerte.statut,
         "message": alerte.message,
         "horodatage": alerte.horodatage.isoformat() if alerte.horodatage else None,
