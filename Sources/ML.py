@@ -6,54 +6,77 @@ from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
 
 
-def execute_Baseline(df):
+def execute_Baseline(df, seuil_inactivite_heures=4, seuil_sans_repas_heures=8):
     """
     Applique un modèle de référence basé sur des règles et l'IQR
-    pour détecter les 5 scénarios d'anomalies.
+    pour détecter les 5 scénarios d'anomalies retenus :
+      1. inactivite_prolongee
+      2. activite_nocturne
+      3. sortie_inhabituelle
+      4. activite_excessive (IQR par pièce)
+      5. routine_repas_absente
     """
-    df_eval = df.copy()
+    df_eval = df.copy().sort_values('timestamp').reset_index(drop=True)
+    df_eval['prediction_baseline'] = 0
+    df_eval['type_anomalie_baseline'] = None
 
-    df_eval['prediction_baseline'] = 0  # Initialisation de la colonne de prédiction
-
-    # Seuil Fixe pour la détection d'anomalies
-
-    # inactivité prolongée
-    seuil_inactivite = 4 * 3600 # 4h
-
-    # test si il fait jour ou nuit pour l'inactivité prolongée
     heure = df_eval['timestamp'].dt.hour
     est_le_jour = (heure >= 8) & (heure < 21)
 
-    # CORRECTION 1 : Ajout des parenthèses obligatoires
+    # 1. Inactivité prolongée (> 4h en journée)
+    seuil_inactivite = seuil_inactivite_heures * 3600
     masque_inactivite = (df_eval['inactivite'] > seuil_inactivite) & est_le_jour
 
-    # activité nocturne 
+    # 2. Activité nocturne (activité élevée entre 2h et 5h)
     masque_nuit = ((heure >= 2) & (heure <= 5)) & (df_eval['niveau_activite'] > 10)
 
-    # sortie inhabituelle
+    # 3. Sortie inhabituelle (porte d'entrée entre 1h et 5h)
     masque_sortie = ((heure >= 1) & (heure <= 5)) & (df_eval['piece_dominante'] == 'Porte_Entree')
 
-    # détection d'anomalies basée sur l'IQR pour les autres scénarios
-    masque_iqr = pd.Series(False, index=df_eval.index)
-
-    pieces = df_eval['piece_dominante'].unique()
-    for piece in pieces:
+    # 4. Activité excessive (règle IQR par pièce, hors Inactif)
+    masque_excessive = pd.Series(False, index=df_eval.index)
+    for piece in df_eval['piece_dominante'].unique():
         if piece == 'Inactif':
             continue
-
-        # CORRECTION 2 : Indentation de tout ce bloc à l'intérieur de la boucle
         donnees_piece = df_eval[df_eval['piece_dominante'] == piece]
         Q1 = donnees_piece['niveau_activite'].quantile(0.25)
         Q3 = donnees_piece['niveau_activite'].quantile(0.75)
         IQR = Q3 - Q1
-
         limite_haute = Q3 + 1.5 * IQR
 
-        masque_iqr = masque_iqr | ((df_eval['piece_dominante'] == piece) & (df_eval['niveau_activite'] > limite_haute))
+        masque_excessive = masque_excessive | (
+            (df_eval['piece_dominante'] == piece) & (df_eval['niveau_activite'] > limite_haute)
+        )
 
-    # application des règles pour détecter les anomalies
-    df_eval.loc[masque_inactivite | masque_nuit | masque_sortie | masque_iqr, 'prediction_baseline'] = 1
-    
+    # 5. Routine de repas absente (aucun passage en Cuisine depuis > 8h, vérifié entre 11h et 21h)
+    dernier_passage_cuisine = df_eval['timestamp'].where(df_eval['piece_dominante'] == 'Cuisine').ffill()
+    # Si aucun passage en cuisine n'a encore eu lieu depuis le début du dataset, on prend le début de la journée
+    debut_journee = df_eval['timestamp'].dt.normalize() + pd.Timedelta(hours=8)
+    reference_cuisine = dernier_passage_cuisine.fillna(debut_journee)
+    temps_sans_cuisine = (df_eval['timestamp'] - reference_cuisine).dt.total_seconds()
+
+    masque_repas_absent = (
+        (heure >= 11)
+        & (heure < 21)
+        & (temps_sans_cuisine > seuil_sans_repas_heures * 3600)
+    )
+
+    # Attribution du type d'anomalie (du moins prioritaire au plus prioritaire)
+    df_eval.loc[masque_excessive, 'type_anomalie_baseline'] = 'activite_excessive'
+    df_eval.loc[masque_repas_absent, 'type_anomalie_baseline'] = 'routine_repas_absente'
+    df_eval.loc[masque_nuit, 'type_anomalie_baseline'] = 'activite_nocturne'
+    df_eval.loc[masque_sortie, 'type_anomalie_baseline'] = 'sortie_inhabituelle'
+    df_eval.loc[masque_inactivite, 'type_anomalie_baseline'] = 'inactivite_prolongee'
+
+    masque_global = (
+        masque_inactivite
+        | masque_nuit
+        | masque_sortie
+        | masque_excessive
+        | masque_repas_absent
+    )
+    df_eval.loc[masque_global, 'prediction_baseline'] = 1
+
     return df_eval
 
 
