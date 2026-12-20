@@ -3,3 +3,5 @@ Data/aruba.txt
 maison_intelligente.db
 
 Sources/__pycache__/
+
+.vscode
