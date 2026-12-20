@@ -20,16 +20,12 @@ class SMTPEmailSender:
         self.username = os.getenv("VIGIEHOME_SMTP_USERNAME", "")
         self.password = os.getenv("VIGIEHOME_SMTP_PASSWORD", "")
         self.sender = os.getenv("VIGIEHOME_SMTP_FROM", "")
-        self.use_starttls = os.getenv("VIGIEHOME_SMTP_STARTTLS", "true").lower() in {
-            "1",
-            "true",
-            "yes",
-        }
+        self.use_starttls = os.getenv("VIGIEHOME_SMTP_STARTTLS", "true").lower() in {"1", "true", "yes"}
         self.timeout = os.getenv("VIGIEHOME_SMTP_TIMEOUT", "10")
 
     def send(self, canal: str, destinataire: str, sujet: str, contenu: str) -> None:
         """Envoie un courriel SMTP; lève NotificationDeliveryError si l'envoi échoue."""
-        # Un canal non pris en charge doit échouer clairement, jamais simuler un envoi.
+        # Un canal non pris en charge doit échouer, jamais simuler un envoi
         if canal != "courriel":
             raise NotificationDeliveryError(
                 f"Le canal « {canal} » n'est pas configuré; seul le courriel est pris en charge."
