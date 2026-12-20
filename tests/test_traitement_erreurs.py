@@ -8,12 +8,54 @@ from pathlib import Path
 os.environ["VIGIEHOME_DATABASE_URL"] = "sqlite://"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Sources"))
 
+import pandas as pd
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from DB import Alerte, Base, PersonneSurveillee, Utilisateur
-from traitement import ERREURS_SIMULEES, erreur
+from DB import Alerte, Base, Notification, PersonneSurveillee, Proche, Utilisateur
+from ML import SCENARIOS_BASELINE, evaluer_modele, execute_Baseline
+from traitement import (
+    ERREURS_SIMULEES,
+    construire_dataframe_fenetres,
+    erreur,
+    generer_anomalies_capteurs,
+    injecter_anomalies_fenetres,
+)
+
+
+class FakeEmailSender:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, canal, destinataire, sujet, contenu):
+        self.sent.append((canal, destinataire, sujet, contenu))
+
+
+def construire_fenetres_normales(nb_jours: int = 2) -> pd.DataFrame:
+    """Construit un dataset fenêtré normal (aucune anomalie) sur nb_jours."""
+    timestamps = pd.date_range("2026-01-01 00:00", periods=48 * nb_jours, freq="30min")
+    lignes = []
+    for ts in timestamps:
+        h = ts.hour
+        if h in {8, 12, 18} and ts.minute == 0:
+            piece, activite, inact = "Cuisine", 3, 0.0
+        elif 8 <= h < 21:
+            piece = "Salon" if h % 2 == 0 else "Chambre"
+            activite, inact = 3, 0.0
+        else:
+            piece, activite, inact = "Inactif", 0, 1800.0
+        lignes.append(
+            {
+                "timestamp": ts,
+                "niveau_activite": activite,
+                "nb_capteurs_actifs": 1 if activite else 0,
+                "piece_dominante": piece,
+                "inactivite": inact,
+                "duree_fenetre": 1800.0,
+            }
+        )
+    return pd.DataFrame(lignes)
 
 
 class ErreurSimulationTests(unittest.TestCase):
@@ -70,6 +112,122 @@ class ErreurSimulationTests(unittest.TestCase):
         )
         self.assertEqual(session.query(Alerte).count(), 2)
         session.close()
+
+    def test_erreur_respecte_plages_horaires_scores_durees_et_dedoublonnage(self):
+        debut = datetime(2026, 1, 1, 0, 0)
+        fin = datetime(2026, 1, 1, 23, 59)
+        session = self.Session()
+
+        alertes = erreur(
+            session,
+            self.personne_id,
+            types_anomalies=list(SCENARIOS_BASELINE),
+            debut=debut,
+            fin=fin,
+            rng=random.Random(7),
+        )
+
+        self.assertEqual(len(alertes), 5)
+        for alerte in alertes:
+            details = ERREURS_SIMULEES[alerte.type_anomalie]
+            h_min, h_max = details["heures_valides"]
+            s_min, s_max = details["score_plage"]
+            self.assertGreaterEqual(alerte.debut.hour, h_min, msg=alerte.type_anomalie)
+            self.assertLess(alerte.debut.hour, h_max, msg=alerte.type_anomalie)
+            self.assertGreaterEqual(alerte.score_anomalie, s_min)
+            self.assertLessEqual(alerte.score_anomalie, s_max)
+            self.assertNotEqual(alerte.duree_estimee, "N/A")
+            self.assertIn("Alice Martin", alerte.message)
+
+        # Un second appel avec dédoublonnage activé ne crée aucun doublon
+        doublons = erreur(
+            session,
+            self.personne_id,
+            nombre_erreurs=2,
+            debut=debut,
+            fin=fin,
+            rng=random.Random(7),
+        )
+        self.assertEqual(doublons, [])
+        self.assertEqual(session.query(Alerte).count(), 5)
+
+        with self.assertRaises(ValueError):
+            erreur(
+                session,
+                self.personne_id,
+                types_anomalies=["sejour_inhabituel"],
+            )
+        session.close()
+
+    def test_erreur_peut_notifier_les_proches(self):
+        session = self.Session()
+        proche_user = Utilisateur(nom="Martin", prenom="Paul")
+        session.add(proche_user)
+        session.flush()
+        session.add(
+            Proche(
+                utilisateur_id=proche_user.id,
+                personne_surveillee_id=self.personne_id,
+                courriel="paul@example.test",
+                numero="5550100",
+                type_notification="courriel",
+                priorite=1,
+            )
+        )
+        session.commit()
+
+        sender = FakeEmailSender()
+        alertes = erreur(
+            session,
+            self.personne_id,
+            types_anomalies=["sortie_inhabituelle"],
+            notifier=True,
+            sender=sender,
+            rng=random.Random(1),
+        )
+
+        self.assertEqual(len(alertes), 1)
+        self.assertEqual(len(sender.sent), 1)
+        self.assertEqual(sender.sent[0][1], "paul@example.test")
+        self.assertEqual(session.query(Notification).count(), 1)
+        session.close()
+
+    def test_injecter_anomalies_fenetres_est_detecte_par_baseline(self):
+        df_normal = construire_fenetres_normales(nb_jours=2)
+        df_injecte = injecter_anomalies_fenetres(
+            df_normal,
+            scenarios=list(SCENARIOS_BASELINE),
+            rng=random.Random(42),
+        )
+
+        self.assertIn("anomalie_reelle", df_injecte.columns)
+        self.assertIn("type_anomalie_reelle", df_injecte.columns)
+        types_injectes = set(df_injecte["type_anomalie_reelle"].dropna().unique())
+        self.assertEqual(types_injectes, set(SCENARIOS_BASELINE))
+
+        df_eval = execute_Baseline(df_injecte)
+        types_detectes = set(df_eval["type_anomalie_baseline"].dropna().unique())
+        self.assertEqual(types_detectes, set(SCENARIOS_BASELINE))
+
+        precision, rappel, f1, _ = evaluer_modele(df_eval)
+        self.assertGreaterEqual(rappel, 0.99)
+        self.assertGreaterEqual(precision, 0.90)
+        self.assertGreaterEqual(f1, 0.95)
+
+    def test_generer_anomalies_capteurs_bout_en_bout_sur_les_5_scenarios(self):
+        df_vide = pd.DataFrame(columns=["capteur", "valeur"])
+        df_vide.index = pd.DatetimeIndex([], name="timestamp")
+
+        df_capteurs = generer_anomalies_capteurs(
+            df_vide,
+            scenarios=list(SCENARIOS_BASELINE),
+            jour_reference=pd.Timestamp("2026-01-01"),
+            rng=random.Random(12),
+        )
+        df_fenetres = construire_dataframe_fenetres(df_capteurs)
+        df_eval = execute_Baseline(df_fenetres)
+        types_detectes = set(df_eval["type_anomalie_baseline"].dropna().unique())
+        self.assertEqual(types_detectes, set(SCENARIOS_BASELINE))
 
 
 if __name__ == "__main__":
