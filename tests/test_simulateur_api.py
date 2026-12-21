@@ -166,18 +166,40 @@ def test_api_crud_personnes_et_proches(client_et_moteur):
     assert client.get("/personnes").json() == []
 
     # CRUD Personnes
-    r_create = client.post("/personnes", json={"nom": "Durand", "prenom": "Claire"})
+    r_create = client.post(
+        "/personnes",
+        json={
+            "nom": "Durand",
+            "prenom": "Claire",
+            "age": 78,
+            "adresse": "12 rue des Fleurs",
+            "notes": "Vit seule",
+        },
+    )
     assert r_create.status_code == 201
     personne_id = r_create.json()["id"]
 
     r_list = client.get("/personnes")
     assert len(r_list.json()) == 1
+    assert r_list.json()[0]["age"] == 78
+    assert r_list.json()[0]["adresse"] == "12 rue des Fleurs"
+    assert r_list.json()[0]["notes"] == "Vit seule"
 
     r_put = client.put(
-        f"/personnes/{personne_id}", json={"nom": "Durand", "prenom": "Marie"}
+        f"/personnes/{personne_id}",
+        json={
+            "nom": "Durand",
+            "prenom": "Marie",
+            "age": 79,
+            "adresse": "34 avenue Centrale",
+            "notes": "Nouvelle note",
+        },
     )
     assert r_put.status_code == 200
     assert r_put.json()["prenom"] == "Marie"
+    assert r_put.json()["age"] == 79
+    assert r_put.json()["adresse"] == "34 avenue Centrale"
+    assert r_put.json()["notes"] == "Nouvelle note"
     assert client.put("/personnes/9999", json={"nom": "X", "prenom": "Y"}).status_code == 404
 
     # CRUD Proches
@@ -303,6 +325,14 @@ def test_api_simulation_realtime_model_et_alertes(client_et_moteur):
     assert r_inject.status_code == 201
     alerte_id = r_inject.json()["id"]
     assert len(sender.sent) == 2
+
+    r_realtime = client.get("/realtime/state")
+    assert r_realtime.status_code == 200
+    etat = r_realtime.json()
+    assert etat["status"] == "Anomalie"
+    assert etat["current_score"] == 0.78
+    assert etat["active_room"] == "Chambre"
+    assert etat["score_history"][-1]["score"] == 0.78
 
     r_alerts = client.get("/alerts")
     assert r_alerts.status_code == 200

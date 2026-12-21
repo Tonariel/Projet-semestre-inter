@@ -7,7 +7,7 @@ import pandas as pd
 
 from DB import Alerte, PersonneSurveillee
 
-CHEMIN_ARUBA = Path(__file__).resolve().parent.parent / "Data" / "aruba.txt"
+CHEMIN_ARUBA = Path(__file__).resolve().parent.parent / "data" / "aruba.txt"
 
 ERREURS_SIMULEES = {
     # Aucun passage en Cuisine depuis > 8 h (vérifié entre 11 h et 21 h).

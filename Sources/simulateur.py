@@ -147,6 +147,47 @@ class MoteurReplay:
             self._seuil_cache = None
             return self.etat()
 
+    def injecter_anomalie(
+        self,
+        type_anomalie: str,
+        score: float,
+        piece: Optional[str] = None,
+    ) -> dict:
+        """Affiche une anomalie injectée dans l'état temps réel du dashboard."""
+        if not 0.0 <= score <= 1.0:
+            raise ValueError("Le score doit être compris entre 0 et 1.")
+
+        with self._verrou:
+            if not self._charge:
+                self._charger()
+
+            self._score_courant = round(float(score), 3)
+            self._type_courant = type_anomalie
+            self._type_episode = type_anomalie
+            self._piece_active = piece or self._piece_active
+            self._derniere_activite = f"Injection : {type_anomalie}"
+            self._derniere_erreur = None
+
+            timestamp = self._temps_simule or datetime.now()
+            self._historique_scores.append(
+                {
+                    "timestamp": timestamp.strftime("%H:%M:%S"),
+                    "score": self._score_courant,
+                }
+            )
+            self._historique_scores = self._historique_scores[-100:]
+            self._evenements_recents.append(
+                {
+                    "timestamp": timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+                    "sensor": "INJECTION",
+                    "value": type_anomalie,
+                    "room": self._piece_active,
+                    "score": self._score_courant,
+                }
+            )
+            self._evenements_recents = self._evenements_recents[-100:]
+            return self.etat()
+
     def etat(self) -> dict:
         with self._verrou:
             if not self._charge:

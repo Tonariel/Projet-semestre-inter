@@ -2,7 +2,7 @@ import enum
 import os
 from datetime import datetime
 from pathlib import Path
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, ForeignKey, Enum
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, ForeignKey, Enum, inspect, text
 from sqlalchemy.orm import sessionmaker, declarative_base, relationship
 from sqlalchemy.pool import StaticPool
 
@@ -55,6 +55,9 @@ class PersonneSurveillee(Base):
 
     id = Column(Integer, primary_key=True)
     utilisateur_id = Column(Integer, ForeignKey("utilisateurs.id"))
+    age = Column(Integer)
+    adresse = Column(String)
+    notes = Column(String)
     utilisateur = relationship("Utilisateur")
     proches = relationship(
         "Proche",
@@ -116,6 +119,25 @@ class Notification(Base):
 
 # Crée les tables manquantes sans écraser les données existantes
 Base.metadata.create_all(engine)
+
+# Ajoute les colonnes introduites après la création d'une base existante.
+colonnes_personnes = {
+    col["name"] for col in inspect(engine).get_columns("personnes_surveillees")
+}
+colonnes_personnes_manquantes = {
+    "age": "INTEGER",
+    "adresse": "VARCHAR",
+    "notes": "VARCHAR",
+}
+with engine.begin() as connexion:
+    for nom_colonne, type_colonne in colonnes_personnes_manquantes.items():
+        if nom_colonne not in colonnes_personnes:
+            connexion.execute(
+                text(
+                    f"ALTER TABLE personnes_surveillees "
+                    f"ADD COLUMN {nom_colonne} {type_colonne}"
+                )
+            )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 session = SessionLocal()  # Conservé pour la compatibilité avec Sources/gestion/

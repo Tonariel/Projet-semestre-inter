@@ -50,6 +50,9 @@ app.add_middleware(
 class PersonnePayload(BaseModel):
     nom: str
     prenom: str
+    age: Optional[int] = Field(default=None, ge=0)
+    adresse: Optional[str] = None
+    notes: Optional[str] = None
 
 
 class ProchePayload(BaseModel):
@@ -157,6 +160,9 @@ def lister_personnes(db: Session = Depends(get_db)):
             "utilisateur_id": p.utilisateur_id,
             "nom": p.utilisateur.nom if p.utilisateur else "",
             "prenom": p.utilisateur.prenom if p.utilisateur else "",
+            "age": p.age,
+            "adresse": p.adresse,
+            "notes": p.notes,
             "nb_proches": len(p.proches),
         }
         for p in personnes
@@ -173,7 +179,12 @@ def creer_personne(payload: PersonnePayload, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
 
-    personne = PersonneSurveillee(utilisateur_id=user.id)
+    personne = PersonneSurveillee(
+        utilisateur_id=user.id,
+        age=payload.age,
+        adresse=payload.adresse,
+        notes=payload.notes,
+    )
     db.add(personne)
     db.commit()
     db.refresh(personne)
@@ -183,6 +194,9 @@ def creer_personne(payload: PersonnePayload, db: Session = Depends(get_db)):
         "utilisateur_id": user.id,
         "nom": user.nom,
         "prenom": user.prenom,
+        "age": personne.age,
+        "adresse": personne.adresse,
+        "notes": personne.notes,
         "nb_proches": 0,
     }
 
@@ -204,9 +218,19 @@ def modifier_personne(
     if personne.utilisateur:
         personne.utilisateur.nom = payload.nom
         personne.utilisateur.prenom = payload.prenom
+    personne.age = payload.age
+    personne.adresse = payload.adresse
+    personne.notes = payload.notes
     db.commit()
 
-    return {"id": personne.id, "nom": payload.nom, "prenom": payload.prenom}
+    return {
+        "id": personne.id,
+        "nom": payload.nom,
+        "prenom": payload.prenom,
+        "age": personne.age,
+        "adresse": personne.adresse,
+        "notes": personne.notes,
+    }
 
 
 @app.delete("/personnes/{personne_id}")
@@ -424,6 +448,18 @@ def injecter_anomalie(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        simulateur.injecter_anomalie(
+            type_anomalie=payload.anomaly_type,
+            score=score,
+            piece=payload.room,
+        )
+    except (FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Impossible d'afficher l'anomalie dans le simulateur : {exc}",
+        ) from exc
 
     alerte = resultat["alerte"]
     response.status_code = 200 if resultat["doublon"] else 201
