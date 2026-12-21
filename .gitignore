@@ -1,9 +1,9 @@
 Data/aruba.txt
-
 maison_intelligente.db
-
-Sources/__pycache__/
-
-.vs
-
-.vscode
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.vs/
+.vscode/

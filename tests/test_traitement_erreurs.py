@@ -215,6 +215,48 @@ class ErreurSimulationTests(unittest.TestCase):
         self.assertGreaterEqual(metriques["f1"], 0.95)
         self.assertIsNotNone(metriques["detection_delay_min"])
 
+    def test_construire_dataframe_fenetres_continuite_et_validation(self):
+        df_brut = pd.DataFrame(
+            [
+                ("2026-01-01 08:05:00", "M018", "ON"),
+                ("2026-01-01 08:07:00", "M018", "OFF"),
+                ("2026-01-01 09:00:00", "T001", "21.5"),
+                ("2026-01-01 10:05:00", "M021", "ON"),
+                ("2026-01-01 10:08:00", "M021", "OFF"),
+            ],
+            columns=["timestamp", "capteur", "valeur"],
+        )
+        df_brut["timestamp"] = pd.to_datetime(df_brut["timestamp"])
+        df_brut = df_brut.set_index("timestamp")
+
+        df_fen = construire_dataframe_fenetres(df_brut, duree_frame=pd.Timedelta(minutes=30))
+        self.assertEqual(len(df_fen), 5)  # 08:00, 08:30, 09:00, 09:30, 10:00
+        self.assertEqual(df_fen.loc[0, "piece_dominante"], "Cuisine")
+        self.assertEqual(df_fen.loc[1, "piece_dominante"], "Inactif")
+        self.assertEqual(df_fen.loc[2, "piece_dominante"], "Inactif")
+        self.assertGreater(df_fen.loc[2, "inactivite"], df_fen.loc[1, "inactivite"])
+        self.assertEqual(df_fen.loc[4, "piece_dominante"], "Salon")
+        self.assertEqual(df_fen.loc[4, "inactivite"], 0.0)
+
+        with self.assertRaises(ValueError):
+            construire_dataframe_fenetres(df_brut.reset_index())
+        with self.assertRaises(ValueError):
+            construire_dataframe_fenetres(df_brut, duree_frame=pd.Timedelta(0))
+
+    def test_injecter_anomalies_fenetres_reproductible_avec_seed_fixe(self):
+        df_normal = construire_fenetres_normales(nb_jours=2)
+        df_run_1 = injecter_anomalies_fenetres(
+            df_normal, scenarios=list(SCENARIOS_BASELINE), rng=random.Random(123)
+        )
+        df_run_2 = injecter_anomalies_fenetres(
+            df_normal, scenarios=list(SCENARIOS_BASELINE), rng=random.Random(123)
+        )
+        pd.testing.assert_frame_equal(df_run_1, df_run_2)
+        self.assertEqual(
+            set(df_run_1["type_anomalie_reelle"].dropna().unique()),
+            set(SCENARIOS_BASELINE),
+        )
+
     def test_generer_anomalies_capteurs_bout_en_bout_sur_les_5_scenarios(self):
         df_vide = pd.DataFrame(columns=["capteur", "valeur"])
         df_vide.index = pd.DatetimeIndex([], name="timestamp")

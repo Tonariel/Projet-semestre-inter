@@ -1028,17 +1028,40 @@ GET /model/metrics
       }
     }
 
+    const FLOORPLAN_ROOM_MAP = {
+      chambre: 'Chambre 1',
+      salle_de_bain: 'Salle de bain 1',
+      salon: 'Salon',
+      cuisine: 'Cuisine',
+      porte_entree: "Porte d'entrée",
+      couloir: "Porte d'entrée",
+      porte_arriere: 'Cuisine',
+      placard: 'Chambre 1',
+    };
+
+    function resolveFloorplanRoom(activeRoom) {
+      if (!activeRoom) return null;
+      const key = String(activeRoom).trim().toLowerCase();
+      if (key === 'inactif') return null;
+      return FLOORPLAN_ROOM_MAP[key] || activeRoom;
+    }
+
     function updateFloorplan(activeRoom, isAlert) {
+      const mappedRoom = resolveFloorplanRoom(activeRoom);
       const label = document.getElementById('floorplanActiveLabel');
-      label.textContent = activeRoom ? `Pièce active : ${activeRoom}` : 'Aucune pièce active';
-      label.className = activeRoom ? 'text-xs font-semibold text-cyan-300' : 'text-xs font-medium text-slate-500';
+      label.textContent = activeRoom
+        ? (mappedRoom && mappedRoom.toLowerCase() !== String(activeRoom).toLowerCase()
+            ? `Pièce active : ${mappedRoom} (${activeRoom})`
+            : `Pièce active : ${activeRoom}`)
+        : 'Aucune pièce active';
+      label.className = mappedRoom ? 'text-xs font-semibold text-cyan-300' : 'text-xs font-medium text-slate-500';
 
       document.querySelectorAll('#arubaFloorplan .svg-room').forEach((g) => {
         const roomName = g.getAttribute('data-room');
         const rect = g.querySelector('rect');
         g.classList.remove('svg-room-alert');
 
-        if (activeRoom && roomName.toLowerCase() === activeRoom.toLowerCase()) {
+        if (mappedRoom && roomName.toLowerCase() === mappedRoom.toLowerCase()) {
           if (isAlert) {
             rect.setAttribute('fill', 'rgba(244, 63, 94, 0.28)');
             rect.setAttribute('stroke', '#f43f5e');

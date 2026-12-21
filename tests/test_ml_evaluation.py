@@ -214,14 +214,46 @@ def test_calculer_delai_detection_et_evaluer_modele():
         "detection_delay_min",
     }
 
+    # Cas normal : détection immédiate dès la première fenêtre de chaque épisode -> 0.0 min
+    df_immediat = df_eval.copy()
+    df_immediat["prediction_ml"] = df_immediat["anomalie_reelle"]
+    assert (
+        calculer_delai_detection(
+            df_immediat,
+            colonne_verite_terrain="anomalie_reelle",
+            colonne_pred="prediction_ml",
+        )
+        == 0.0
+    )
+
     # Cas où aucune anomalie n'est détectée -> délai = None et "N/A"
     df_aucune = df_eval.copy()
     df_aucune["prediction_ml"] = 0
+    assert (
+        calculer_delai_detection(
+            df_aucune,
+            colonne_verite_terrain="anomalie_reelle",
+            colonne_pred="prediction_ml",
+        )
+        is None
+    )
     metriques_aucune = evaluer_modele(
         df_aucune, colonne_pred="prediction_ml", nom_modele="Vide", verbose=False
     )
     assert metriques_aucune["detection_delay"] == "N/A"
     assert metriques_aucune["detection_delay_min"] is None
+
+    # Cas sans aucun épisode réel -> None
+    df_sans_episode = df_eval.copy()
+    df_sans_episode["anomalie_reelle"] = 0
+    assert (
+        calculer_delai_detection(
+            df_sans_episode,
+            colonne_verite_terrain="anomalie_reelle",
+            colonne_pred="prediction_ml",
+        )
+        is None
+    )
 
 
 def test_comparer_modeles_et_compatibilite_baseline():

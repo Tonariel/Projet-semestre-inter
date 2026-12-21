@@ -1,4 +1,5 @@
-from typing import Optional, Sequence
+import random
+from typing import Iterable, Optional, Sequence
 
 import pandas as pd
 import numpy as np
@@ -364,10 +365,14 @@ def separer_train_test(
 def normaliser_scores(scores_train, scores_test) -> np.ndarray:
     """
     Normalise `scores_test` dans [0, 1] à partir du min et du max de `scores_train`
-    (avec écrêtage via `np.clip`).
+    (avec nettoyage des NaN/Inf et écrêtage via `np.clip`).
     """
-    s_train = np.asarray(scores_train, dtype=float)
-    s_test = np.asarray(scores_test, dtype=float)
+    s_train = np.nan_to_num(
+        np.asarray(scores_train, dtype=float), nan=0.0, posinf=0.0, neginf=0.0
+    )
+    s_test = np.nan_to_num(
+        np.asarray(scores_test, dtype=float), nan=0.0, posinf=0.0, neginf=0.0
+    )
 
     if s_test.size == 0:
         return np.array([], dtype=float)
@@ -382,6 +387,19 @@ def normaliser_scores(scores_train, scores_test) -> np.ndarray:
         return np.where(s_test > max_train, 1.0, 0.0).astype(float)
 
     return np.clip((s_test - min_train) / amplitude, 0.0, 1.0)
+
+
+def _valider_seuil(seuil: float) -> float:
+    """Valide et convertit un seuil de décision normalisé."""
+    seuil = float(seuil)
+    if not 0.0 <= seuil <= 1.0:
+        raise ValueError("Le seuil doit être compris entre 0.0 et 1.0.")
+    return seuil
+
+
+def _normaliser_score_anomalie(scores_train, scores_eval) -> np.ndarray:
+    """Alias interne conservé pour compatibilité ; délègue à `normaliser_scores`."""
+    return normaliser_scores(scores_train, scores_eval)
 
 
 def appliquer_seuil(
@@ -497,41 +515,29 @@ def evaluer_modele(
         print(f"Faux Positifs / Jour  : {fp_par_jour:.2f}")
         print("=======================================\n")
 
-def _valider_seuil(seuil: float) -> float:
-    """Valide et convertit un seuil de décision normalisé."""
-    seuil = float(seuil)
-    if not 0.0 <= seuil <= 1.0:
-        raise ValueError("Le seuil doit être compris entre 0.0 et 1.0.")
-    return seuil
-
-
-def _normaliser_score_anomalie(scores_train, scores_eval) -> np.ndarray:
-    """Normalise les scores d'anomalie sur l'étendue observée à l'entraînement."""
-    scores_train = np.asarray(scores_train, dtype=float)
-    scores_eval = np.asarray(scores_eval, dtype=float)
-    scores_train = np.nan_to_num(scores_train, nan=0.0, posinf=0.0, neginf=0.0)
-    scores_eval = np.nan_to_num(scores_eval, nan=0.0, posinf=0.0, neginf=0.0)
-
-    score_min = scores_train.min() if scores_train.size else 0.0
-    score_max = scores_train.max() if scores_train.size else 1.0
-    etendue = score_max - score_min
-    if etendue <= 0:
-        return np.zeros(scores_eval.shape, dtype=float)
-
-    return np.clip((scores_eval - score_min) / etendue, 0.0, 1.0)
+    return {
+        "model": nom_modele,
+        "precision": round(precision, 4),
+        "recall": round(rappel, 4),
+        "f1": round(f1, 4),
+        "fp": int(fp),
+        "fp_per_day": round(fp_par_jour, 4),
+        "detection_delay": delai_str,
+        "detection_delay_min": round(delai_min, 2) if delai_min is not None else None,
+    }
 
 
 def evaluer_seuils(
     df_resultats: pd.DataFrame,
-    colonne_verite: str = 'anomalie_reelle',
+    colonne_verite: str = "anomalie_reelle",
     seuils: Optional[Sequence[float]] = None,
 ) -> list[dict]:
     """Affiche le F1 et les faux positifs par jour pour plusieurs seuils."""
     if colonne_verite not in df_resultats:
         raise ValueError(f"Colonne de vérité terrain absente : {colonne_verite}")
-    if 'score_anomalie' not in df_resultats:
+    if "score_anomalie" not in df_resultats:
         raise ValueError("La colonne score_anomalie est obligatoire.")
-    if 'timestamp' not in df_resultats:
+    if "timestamp" not in df_resultats:
         raise ValueError("La colonne timestamp est obligatoire.")
 
     seuils = np.arange(0.30, 0.901, 0.05) if seuils is None else seuils
@@ -539,18 +545,20 @@ def evaluer_seuils(
     y_vrai = df_resultats[colonne_verite]
     for seuil in seuils:
         seuil = _valider_seuil(seuil)
-        y_pred = (df_resultats['score_anomalie'] >= seuil).astype(int)
+        y_pred = (df_resultats["score_anomalie"] >= seuil).astype(int)
         _, fp, _, _ = confusion_matrix(y_vrai, y_pred, labels=[0, 1]).ravel()
         nb_jours = max(
             1,
-            (pd.to_datetime(df_resultats['timestamp']).max()
-             - pd.to_datetime(df_resultats['timestamp']).min()).days,
+            (
+                pd.to_datetime(df_resultats["timestamp"]).max()
+                - pd.to_datetime(df_resultats["timestamp"]).min()
+            ).days,
         )
         ligne = {
-            'seuil': seuil,
-            'f1_score': f1_score(y_vrai, y_pred, zero_division=0),
-            'faux_positifs': int(fp),
-            'faux_positifs_par_jour': fp / nb_jours,
+            "seuil": seuil,
+            "f1_score": f1_score(y_vrai, y_pred, zero_division=0),
+            "faux_positifs": int(fp),
+            "faux_positifs_par_jour": fp / nb_jours,
         }
         resultats.append(ligne)
         print(
@@ -560,7 +568,13 @@ def evaluer_seuils(
     return resultats
 
 
-def executer_modele_ocsvm(df_train, df_test, colonnes_features, seuil=0.50):
+def executer_modele_ocsvm(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+    colonnes_features: list[str],
+    nu: float = 0.01,
+    seuil: Optional[float] = 0.50,
+):
     """
     Entraîne un modèle One-Class SVM sur les données normales, retourne des
     scores normalisés dans [0, 1] et applique un seuil configurable si fourni.
@@ -572,18 +586,18 @@ def executer_modele_ocsvm(df_train, df_test, colonnes_features, seuil=0.50):
     modele_svm = OneClassSVM(kernel="rbf", gamma="scale", nu=nu)
     modele_svm.fit(X_train_scaled)
 
-    # 4. Score continu, calibré sur les scores du jeu d'entraînement
     df_resultats = df_test.copy()
-    score_train = -modele_svm.decision_function(X_train_scaled)
-    score_test = -modele_svm.decision_function(X_test_scaled)
-    df_resultats['score_anomalie'] = _normaliser_score_anomalie(score_train, score_test)
-    seuil = _valider_seuil(seuil)
-    df_resultats['prediction_ml'] = (df_resultats['score_anomalie'] >= seuil).astype(int)
+    scores_train_bruts = -modele_svm.decision_function(X_train_scaled)
+    scores_test_bruts = -modele_svm.decision_function(X_test_scaled)
+    df_resultats["score_anomalie"] = normaliser_scores(
+        scores_train_bruts, scores_test_bruts
+    )
 
     if seuil is not None:
+        seuil_valide = _valider_seuil(seuil)
         df_resultats = appliquer_seuil(
             df_resultats,
-            seuil=seuil,
+            seuil=seuil_valide,
             colonne_score="score_anomalie",
             colonne_pred="prediction_ml",
         )
@@ -623,9 +637,13 @@ def comparer_hyperparametres_ocsvm(
         )
 
 
-
-
-def executer_modele_if(df_train, df_test, colonnes_features, contamination=0.01, seuil=0.50):
+def executer_modele_if(
+    df_train: pd.DataFrame,
+    df_test: pd.DataFrame,
+    colonnes_features: list[str],
+    contamination: float = 0.01,
+    seuil: Optional[float] = 0.50,
+):
     """
     Entraîne un modèle Isolation Forest sur les données normales, retourne des
     scores normalisés dans [0, 1] et applique un seuil configurable si fourni.
@@ -635,13 +653,24 @@ def executer_modele_if(df_train, df_test, colonnes_features, contamination=0.01,
     )
     modele_if.fit(df_train[colonnes_features])
 
-    # 3. Score continu, calibré sur les scores du jeu d'entraînement
     df_resultats = df_test.copy()
-    score_train = -modele_if.decision_function(df_train[colonnes_features])
-    score_test = -modele_if.decision_function(df_test[colonnes_features])
-    df_resultats['score_anomalie'] = _normaliser_score_anomalie(score_train, score_test)
-    seuil = _valider_seuil(seuil)
-    df_resultats['prediction_ml'] = (df_resultats['score_anomalie'] >= seuil).astype(int)
+    scores_train_bruts = -modele_if.decision_function(df_train[colonnes_features])
+    scores_test_bruts = -modele_if.decision_function(df_test[colonnes_features])
+    df_resultats["score_anomalie"] = normaliser_scores(
+        scores_train_bruts, scores_test_bruts
+    )
+
+    if seuil is not None:
+        seuil_valide = _valider_seuil(seuil)
+        df_resultats = appliquer_seuil(
+            df_resultats,
+            seuil=seuil_valide,
+            colonne_score="score_anomalie",
+            colonne_pred="prediction_ml",
+        )
+    else:
+        predictions_brutes = modele_if.predict(df_test[colonnes_features])
+        df_resultats["prediction_ml"] = np.where(predictions_brutes == -1, 1, 0)
 
     return df_resultats, modele_if
 

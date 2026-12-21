@@ -1,46 +1,80 @@
-# Projet-semestre-inter
+# VigieHome — Projet 2 : Détection de comportements anormaux
 
-## Alertes et notifications
+Système de surveillance non intrusif pour maison intelligente (capteurs CASAS Aruba)
+permettant de détecter des comportements inhabituels, comparer plusieurs approches IA
+(`Baseline`, `Isolation Forest`, `One-Class SVM`) et notifier automatiquement les
+proches aidants.
 
-Le moteur qui produit une prédiction peut la transmettre à `POST /alerts` avec
-`personne_surveillee_id`, `type_anomalie`, `score_anomalie` et, si disponibles,
-`debut` et `duree_estimee`. La route enregistre l'alerte, la relie à la personne
-surveillée, puis notifie ses proches. Une alerte active du même type pour la
-même personne n'est pas recréée et ne déclenche pas de nouvel envoi.
+## 1. Installation des dépendances
 
-Les 5 scénarios d'anomalies retenus sont ceux de la baseline (`Sources/ML.py`) :
-`inactivite_prolongee`, `activite_nocturne`, `sortie_inhabituelle`,
-`activite_excessive` et `routine_repas_absente`.
+```powershell
+pip install -r requirements.txt
+```
 
-Les sévérités par défaut sont définies dans `Sources/gestion/alertes.py` :
-inactivité prolongée et sortie inhabituelle sont élevées (`eleve`), routine de
-repas absente et activité nocturne sont moyennes (`moyen`), et activité
-excessive est faible (`faible`). La sévérité peut être fournie explicitement à
-l'API (`faible`, `moyen` ou `eleve`).
+> **Note (Starlette 1.0+)** : si `fastapi.testclient.TestClient` demande `httpx2`,
+> exécutez également `pip install httpx2`.
 
-## Pipeline complet (Baseline -> Alertes)
+## 2. Lancer les tests
 
-`Sources/main.py` relie le prétraitement (`Sources/traitement.py`), la détection
-baseline (`Sources/ML.py`) et la création d'alertes (`Sources/gestion/alertes.py`) :
+```powershell
+pytest
+```
+
+(ou `python -m pytest -v`)
+
+## 3. Configuration des notifications SMTP
+
+L'envoi de courriels utilise SMTP. Configurez ces variables d'environnement sans
+jamais enregistrer d'identifiants dans le dépôt :
+
+- `VIGIEHOME_SMTP_HOST` et `VIGIEHOME_SMTP_FROM` (obligatoires)
+- `VIGIEHOME_SMTP_PORT` (`587` par défaut)
+- `VIGIEHOME_SMTP_USERNAME` et `VIGIEHOME_SMTP_PASSWORD` (si requis)
+- `VIGIEHOME_SMTP_STARTTLS` (`true` par défaut ; mettre `false` pour un serveur SMTP local de test)
+
+Exemple sous PowerShell :
+
+```powershell
+$env:VIGIEHOME_SMTP_HOST = "smtp.example.com"
+$env:VIGIEHOME_SMTP_PORT = "587"
+$env:VIGIEHOME_SMTP_FROM = "vigiehome@example.com"
+$env:VIGIEHOME_SMTP_USERNAME = "vigiehome@example.com"
+$env:VIGIEHOME_SMTP_PASSWORD = "votre_mot_de_passe"
+$env:VIGIEHOME_SMTP_STARTTLS = "true"
+```
+
+Les canaux `sms` et `push` sont enregistrés en statut `echec` explicite tant qu'aucun
+fournisseur externe n'est configuré. Un échec SMTP n'annule jamais l'enregistrement de
+l'alerte en base de données.
+
+## 4. Démarrer l'API et ouvrir le tableau de bord
+
+Placez le dataset CASAS Aruba dans `Data/aruba.txt`, puis lancez le serveur FastAPI :
+
+```powershell
+uvicorn api:app --app-dir Sources --reload
+```
+
+L'API écoute par défaut sur `http://127.0.0.1:8000` (documentation interactive Swagger
+sur `http://127.0.0.1:8000/docs`).
+
+Ouvrez ensuite `Sources/dashboard.html` dans votre navigateur, vérifiez l'URL de l'API
+(`http://127.0.0.1:8000` ou `http://localhost:8000`) et cliquez sur **Connecter**.
+
+## 5. Scénarios d'anomalies et pipeline CLI
+
+Les **5 scénarios** retenus (alignés sur `execute_Baseline` dans `Sources/ML.py`) sont :
+
+| Scénario | Sévérité par défaut | Règle baseline |
+|---|---|---|
+| `inactivite_prolongee` | `eleve` | Inactivité > 4 h en journée (`8 h – 21 h`) |
+| `sortie_inhabituelle` | `eleve` | Ouverture de la porte d'entrée (`D001`) entre `1 h` et `5 h` |
+| `activite_nocturne` | `moyen` | Activité élevée (`niveau_activite > 10`) entre `2 h` et `5 h` |
+| `routine_repas_absente` | `moyen` | Aucun passage en `Cuisine` depuis > 8 h (`11 h – 21 h`) |
+| `activite_excessive` | `faible` | Activité dépassant `Q3 + 1.5 × IQR` pour la pièce |
+
+Pour exécuter le pipeline complet en ligne de commande (`traitement.py -> ML.py -> alertes.py`) :
 
 ```powershell
 python Sources/main.py --personne-id 1
-```
-
-L'envoi par courriel utilise SMTP. Configurez ces variables d'environnement
-sans enregistrer les identifiants dans le dépôt :
-
-- `VIGIEHOME_SMTP_HOST` et `VIGIEHOME_SMTP_FROM` (obligatoires)
-- `VIGIEHOME_SMTP_PORT` (587 par défaut)
-- `VIGIEHOME_SMTP_USERNAME` et `VIGIEHOME_SMTP_PASSWORD` (si requis)
-- `VIGIEHOME_SMTP_STARTTLS` (`true` par défaut; mettre `false` pour un SMTP local de test)
-
-Les notifications SMS et push sont enregistrées comme échecs explicites tant
-qu'un fournisseur n'est pas configuré. Un échec SMTP n'efface pas l'alerte :
-son statut de notification est `echec` et le détail est renvoyé par `POST /alerts`.
-
-Les tests unitaires et d'intégration se lancent avec :
-
-```powershell
-python -m unittest discover -s tests
 ```

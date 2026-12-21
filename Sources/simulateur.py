@@ -58,7 +58,10 @@ class MoteurReplay:
         self._derniere_erreur: Optional[str] = None
         self._evenements_bruts: list[tuple[datetime, str, str]] = []
         self._fenetres: dict[datetime, dict] = {}
+        self._fenetres_df = pd.DataFrame()
         self._evaluation = pd.DataFrame()
+        self._cache_comparaison: Optional[dict] = None
+        self._seuil_cache: Optional[float] = None
         self._premier_timestamp: Optional[datetime] = None
         self._dernier_timestamp: Optional[datetime] = None
 
@@ -140,6 +143,8 @@ class MoteurReplay:
             raise ValueError("Le seuil doit être compris entre 0 et 1.")
         with self._verrou:
             self._seuil = float(seuil)
+            self._cache_comparaison = None
+            self._seuil_cache = None
             return self.etat()
 
     def etat(self) -> dict:
@@ -191,9 +196,36 @@ class MoteurReplay:
         with self._verrou:
             return list(self._evenements_recents)
 
+    def _charger_si_necessaire(self) -> bool:
+        if self._charge:
+            return True
+        try:
+            self._charger()
+            return True
+        except (FileNotFoundError, OSError, ValueError, RuntimeError):
+            return False
+
+    def _comparaison_modeles(self) -> Optional[dict]:
+        if self._fenetres_df.empty or len(self._fenetres_df) < 2:
+            return None
+        if self._cache_comparaison is not None and self._seuil_cache == self._seuil:
+            return self._cache_comparaison
+        from ML import comparer_modeles
+
+        self._cache_comparaison = comparer_modeles(
+            self._fenetres_df, seuil=self._seuil
+        )
+        self._seuil_cache = self._seuil
+        return self._cache_comparaison
+
     def distribution_scores(self) -> dict:
         with self._verrou:
-            labels = [f"{index / 10:.1f}" for index in range(11)]
+            self._charger_si_necessaire()
+            comparaison = self._comparaison_modeles()
+            if comparaison is not None:
+                return comparaison["scores_distribution"]["Baseline"]
+
+            labels = [f"{index / 10:.1f}" for index in range(10)]
             normal = [0] * len(labels)
             anormal = [0] * len(labels)
 
@@ -202,7 +234,7 @@ class MoteurReplay:
 
             for score in self._evaluation["score_anomalie_baseline"].dropna():
                 valeur = max(0.0, min(1.0, float(score)))
-                index = min(int(valeur * 10), 10)
+                index = min(int(valeur * 10), 9)
                 if valeur >= self._seuil:
                     anormal[index] += 1
                 else:
@@ -212,40 +244,24 @@ class MoteurReplay:
 
     def metriques_modele(self) -> list[dict]:
         with self._verrou:
-            if self._evaluation.empty or "anomalie_reelle" not in self._evaluation:
-                return []
+            self._charger_si_necessaire()
+            if not self._evaluation.empty and "anomalie_reelle" in self._evaluation:
+                from ML import evaluer_modele
 
-            y_vrai = self._evaluation["anomalie_reelle"].fillna(0).astype(int)
-            y_pred = self._evaluation["prediction_baseline"].fillna(0).astype(int)
-            if len(y_vrai) == 0:
-                return []
+                return [
+                    evaluer_modele(
+                        self._evaluation,
+                        colonne_verite_terrain="anomalie_reelle",
+                        colonne_pred="prediction_baseline",
+                        nom_modele="Baseline",
+                        verbose=False,
+                    )
+                ]
 
-            from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_score
-
-            precision = precision_score(y_vrai, y_pred, zero_division=0)
-            rappel = recall_score(y_vrai, y_pred, zero_division=0)
-            f1 = f1_score(y_vrai, y_pred, zero_division=0)
-            _, fp, _, _ = confusion_matrix(
-                y_vrai, y_pred, labels=[0, 1]
-            ).ravel()
-
-            duree = (
-                self._evaluation["timestamp"].max()
-                - self._evaluation["timestamp"].min()
-            )
-            nb_jours = max(1, int(duree.total_seconds() // 86400))
-
-            return [
-                {
-                    "model": "Baseline",
-                    "precision": round(float(precision), 3),
-                    "recall": round(float(rappel), 3),
-                    "f1": round(float(f1), 3),
-                    "fp": int(fp),
-                    "fp_per_day": round(float(fp / nb_jours), 3),
-                    "detection_delay": "N/A",
-                }
-            ]
+            comparaison = self._comparaison_modeles()
+            if comparaison is not None:
+                return comparaison["metrics"]
+            return []
 
     def _charger(self) -> None:
         try:
@@ -287,7 +303,10 @@ class MoteurReplay:
 
             self._evenements_bruts = evenements
             self._fenetres = fenetres_par_timestamp
+            self._fenetres_df = fenetres
             self._evaluation = evaluation
+            self._cache_comparaison = None
+            self._seuil_cache = None
             self._premier_timestamp = evenements[0][0]
             self._dernier_timestamp = evenements[-1][0]
             self._temps_simule = self._premier_timestamp
